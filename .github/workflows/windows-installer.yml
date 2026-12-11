@@ -1,0 +1,66 @@
+name: Build Windows installer
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Assemble private Python runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path bundle/runtime -Force
+          Invoke-WebRequest https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip -OutFile runtime.zip
+          Expand-Archive runtime.zip bundle/runtime
+          Copy-Item app.py,run.py,index.html,LICENSE,windows/launch.py bundle/
+          python -m pip install --target bundle/runtime/Lib/site-packages -r requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          @('python312.zip', '.', '..', 'Lib/site-packages', 'import site') | Set-Content bundle/runtime/python312._pth -Encoding ascii
+      - name: Compile and install
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" windows/setup.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $process = Start-Process release/Local-Notebook-Setup-x64.exe -ArgumentList '/VERYSILENT','/NORESTART' -PassThru -Wait
+          exit $process.ExitCode
+      - name: Test installed runtime and source retrieval
+        shell: pwsh
+        run: |
+          $appDir = Join-Path $env:LOCALAPPDATA 'Programs/Local Notebook'
+          & "$appDir/runtime/python.exe" -c "import fitz, docx, pptx, openpyxl, onnxruntime, litellm"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PORT = '18761'
+          $process = Start-Process "$appDir/runtime/python.exe" -ArgumentList ('"' + $appDir + '/launch.py"') -PassThru
+          try {
+            python windows/smoke.py
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } finally { Stop-Process -Id $process.Id -ErrorAction SilentlyContinue }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-x64-installer
+          path: release/Local-Notebook-Setup-x64.exe
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-x64-installer
+      - name: Attach installer to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "Windows x64 installer." --repo "$GITHUB_REPOSITORY"
+          gh release upload "$GITHUB_REF_NAME" Local-Notebook-Setup-x64.exe --repo "$GITHUB_REPOSITORY"
