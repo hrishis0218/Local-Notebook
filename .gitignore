@@ -1,0 +1,18 @@
+# secrets and personal data: never commit these
+.env
+data/
+inbox/
+*.pdf
+*.zip
+
+# python
+.venv/
+__pycache__/
+*.pyc
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
