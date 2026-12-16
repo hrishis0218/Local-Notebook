@@ -720,7 +720,10 @@ function searchMode(active) {
   $('#srcSec').classList.toggle('searching', active);
   passages.hidden = !active;
   $('#findPassage').textContent = active ? 'Back to documents' : 'Search inside documents…';
-  if (active) $('#phrase').focus();
+  if (active) {
+    $('#phrase').focus();
+    if (figureMode) $('#phraseForm').requestSubmit();
+  }
 }
 $('#findPassage').onclick = () => {
   if (!nb) return alert('Add documents to get started.');

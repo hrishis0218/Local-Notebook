@@ -46,5 +46,12 @@ with sync_playwright() as pw:
     ui.locator("#matches .result").first.click()
     expect(ui.locator("#pageNumber")).to_have_text("2 / 2")
     ui.wait_for_function("document.querySelector('#vBody img')?.naturalWidth > 0")
+    ui.click("#vClose")
+    ui.click("#chatTab")
+    # Render a saved response shape, without a provider request.
+    ui.evaluate("""hit => drawBot({text:'See the spectrum [1].', cites:[
+      {...hit, n:1, figures:[hit.phrase]}]}) && true""", results[0])
+    ui.click(".figureLink")
+    expect(ui.locator("#pageNumber")).to_have_text("2 / 2")
     assert not errors, errors
     browser.close()

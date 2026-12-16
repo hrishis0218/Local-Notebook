@@ -13,13 +13,9 @@ SetCompressor /SOLID lzma
 !define MUI_FINISHPAGE_RUN_PARAMETERS '"$INSTDIR\launch.py"'
 !define MUI_FINISHPAGE_RUN_TEXT "Launch Local Notebook"
 !insertmacro MUI_PAGE_FINISH
-UninstPage uninstConfirm
-Uninst!include "MUI2.nsh"
-!insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\runtime\pythonw.exe"
-!define MUI_FINISHPAGE_RUN_PARAMETERS '"$INSTDIR\launch.py"'
-!define MUI_FINISHPAGE_RUN_TEXT "Launch Local Notebook"
-!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
 !define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\LocalNotebookPreview"
 !define EdgeKey "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
