@@ -28,4 +28,11 @@ upload = (b'--sample\r\nContent-Disposition: form-data; name="file"; filename="r
           b'Content-Type: text/plain\r\n\r\n' + text + b'\r\n--sample--\r\n')
 post(prefix + "/sources", upload, "multipart/form-data; boundary=sample")
 assert post(prefix + "/passages", b'{"phrase":"thermal expansion"}')["hits"]
-assert (Path(os.environ["LOCALAPPDATA"]) / "Local Notebook/data/notebook.db").is_file()
+assert (Path(os.environ["LOCALAPPDATA"]) / "Local Notebook Preview/data/notebook.db").is_file()
+
+for attempt in range(30):
+    if (Path(os.environ["LOCALAPPDATA"]) / "Local Notebook Preview/ui-ready").exists():
+        break
+    time.sleep(1)
+else:
+    raise RuntimeError("The desktop window did not load")

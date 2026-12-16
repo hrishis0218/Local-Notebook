@@ -7,8 +7,8 @@ research gaps. Every answer points to **where it came from**, and a click opens 
 - **Grounded in your sources.** The assistant is instructed to answer only from your documents, to say so when they don't
   contain the answer, and to cite each statement. No tool can promise zero mistakes, so the citations are there for you to
   check, one click away.
-- **Local storage.** Files, extracted text and embeddings are stored on disk. Cloud chat and writing send document content to your chosen provider. Metadata identification can contact Crossref and send opening excerpts to a configured model. The interface loads display libraries from a CDN.
-- **Find a passage without AI.** Click **Find a word or phrase…** to search indexed passages in the current notebook or ticked documents. Search ignores case, treats punctuation literally and shows up to 50 matching passages with source links.
+- **Local storage.** Files, extracted text and embeddings are stored on disk. Cloud chat and writing send document content to your chosen provider. Metadata identification can contact Crossref and send opening excerpts to a configured model. The Windows package includes its display libraries. The source web interface loads them from a CDN.
+- **Find a passage without AI.** Click **Search inside documents…** to search indexed passages in the current notebook or ticked documents. Search ignores case, treats punctuation literally and shows up to 50 matching passages with source links.
 - **Bring your own AI.** Use a cloud model (Claude, Gemini, OpenAI, OpenRouter) with your own API key, so you don't need a
   powerful computer, or a local one (Ollama, LM Studio, llama.cpp). Choose it in the app; no files to edit.
 - **Many formats:** PDF, Word, PowerPoint, Excel, CSV, HTML, text and Markdown.
@@ -16,15 +16,20 @@ research gaps. Every answer points to **where it came from**, and a click opens 
 - **Research extras:** papers are identified through their DOI and renamed `Author_Year_Type.pdf`; one click gives APA, ACS,
   IEEE or BibTeX; math is rendered; summaries, study guides, FAQs, research gaps, proposals, or any custom writing task.
 
-## Windows installer (x64)
+## Windows desktop preview 0.2.1 (x64)
 
-When a Windows release is available, download **Local-Notebook-Setup-x64.exe** from the repository’s **Releases** page, run it and open **Local Notebook** from Start. It opens your browser and a small server console. Keep the console open while working and close it when finished. Python and the application dependencies are bundled.
+Run the preview installer and open **Local Notebook Preview** from Start or the desktop. It runs the bundled Python service on a loopback port and opens a WebView2 window. Closing the window stops the service. You need the Microsoft Edge WebView2 Runtime. If a DLL error mentions MSVCP140, install the Microsoft Visual C++ x64 Redistributable.
 
-The first indexing run downloads the embedding model. AI chat uses an API key or an independently running local model. The installed version keeps its library, model cache and inbox under `%LOCALAPPDATA%\Local Notebook`. To bring across an existing source installation, stop both copies and copy its data and inbox folders into an empty installed workspace before importing new files.
+1. Choose **Add folder** to import copies into your current notebook. With no notebooks yet, the first import creates Library. Click a status count to inspect the latest batch, including skipped files, failures and duplicates.
+2. Select **Search inside documents**. Enter a phrase and choose a result to see the matching page. The preview renders a PDF page as an image. Some text, including line breaks, ligatures and hyphenated words, may differ between the extracted text and the highlighted page.
+3. Choose **Ask about this document** to restrict chat to this file. Connect an AI provider with the gear icon. Clear the selection in Library to use all notebook documents.
+4. **Semantic search** is optional. Enabling it downloads FastEmbed dependencies from PyPI, then model files on first use. Check the sidebar for indexing status. Turning it off keeps the files for reuse.
 
-### Building the installer on GitHub
+The preview uses its own folder at `%LOCALAPPDATA%\Local Notebook Preview`. It starts empty. For a migration, close both versions and copy your earlier data folder to the empty preview workspace before first use. Keep the original as a backup. Browser conversations from earlier versions are available only in the original browser profile and origin. New conversations are saved in SQLite.
 
-Commit the full repository, including `.github/workflows/windows-installer.yml` and `windows/`. Open **Actions → Build Windows installer → Run workflow** on the default branch. After the Windows installation and indexing checks pass, download the **Windows-x64-installer** artifact and extract the EXE. For a release, push a new version tag such as `v0.1.0`. The workflow builds again and attaches the installer to a draft release. Review and publish the draft to make the executable downloadable through Releases. The installer is unsigned.
+### Building for Windows
+
+The GitHub workflow builds the Inno Setup version on Windows, checks the installed window and text search, then uploads an installer artifact. Push to `desktop-v0.2` or `main`, or run **Build Windows installer** manually. Tags matching `v*` attach the tested installer to a draft release. The preview is unsigned. The cross-built NSIS variant uses the same bundle. To reproduce it, place the x64 Python 3.12.10 embedded distribution in `bundle/runtime`, install the Windows requirements into its `Lib/site-packages` and install the frontend packages listed in the workflow under `vendor`. Run `python windows/icon.py` with Pillow, then `python windows/assemble.py` and `makensis windows/preview.nsi` from the repository root.
 
 ## Running from source
 
@@ -35,9 +40,9 @@ You need **Python 3.10 or newer** ([python.org](https://www.python.org/downloads
    - **Windows:** double-click `start.bat`
    - **Mac / Linux:** run `./start.sh` (once: `chmod +x start.sh`)
 3. The first start installs what it needs (a few minutes). Your browser then opens the app by itself.
-4. A setup window asks which AI model to use. Pick a provider, paste your API key, press **Load available models**, tick the
+4. Optionally click the gear icon to connect an AI model. Pick a provider, paste your API key, press **Load available models**, tick the
    models you want, press **Test**, then **Save**. That's all; you can change it later with the gear icon.
-5. Create a notebook, add files, and ask questions.
+5. Add files and search. Chat requires a model.
 
 Keep the black start window open while you use the app; close it to stop. Next time, just double-click `start.bat` again.
 
@@ -80,25 +85,7 @@ Everything above works without a `.env` file. Copy `.env.example` to `.env` only
 
 ## How it works
 
-```
-file ──► text extraction (PyMuPDF for PDF) ──► remove headers / reference list ──► chunks (~1000 characters)
-                                                                           │
-                         Crossref / LLM: title, authors, year ──► rename    ▼
-                                                                  local embeddings (fastembed, CPU)
-                                                                           │
-                         question ──► embedding ──► nearest chunks ◄───────┘  (SQLite, vectors kept in memory)
-                                                       │
-                                  numbered excerpts + question ──► cloud (or local) LLM ──► answer with [1][2] citations
-```
-
-- **Backend:** Python, FastAPI, SQLite, [fastembed](https://github.com/qdrant/fastembed) (ONNX, no GPU), PyMuPDF, LiteLLM.
-- **Frontend:** one `index.html` (no build step), with KaTeX, marked and DOMPurify loaded from a CDN, so the page needs internet access.
-- **Data:** everything lives in `data/` (database, renamed PDFs, embedding model). Back up that folder, and you have backed up the library.
-
-## Speed
-
-Embedding on a CPU is the limit: about 2-3 papers per minute on a basic computer, so 1000 papers take several hours, once.
-Search itself takes milliseconds. A faster CPU helps; the sidebar shows papers per minute while indexing.
+The importer extracts text, resolves available metadata, checks duplicates and saves searchable passages in SQLite. Chat ranks passages with FTS5 and combines keyword and vector ranking when the optional index is ready. Phrase search matches literal strings within individual passages. Metadata lookup can delay an import when a network provider is slow. The desktop uses direct HTTP clients for the listed providers. The source version uses LiteLLM.
 
 ## Limitations
 
@@ -111,7 +98,7 @@ Search itself takes milliseconds. A faster CPU helps; the sidebar shows papers p
 
 ## Roadmap
 
-Hybrid keyword + vector search, streaming answers, figure search (find a graph or schematic by caption and show it with its
+Streaming answers, figure search (find a graph or schematic by caption and show it with its
 paper), shared server mode with a lab password, OCR.
 
 ## License
