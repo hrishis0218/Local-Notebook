@@ -129,40 +129,6 @@
   #send:disabled { opacity:.3; cursor:default; }
   .foot { max-width:780px; margin:6px auto 0; text-align:center; font-size:11.5px; color:var(--muted); }
 
-  let searchVersion = 0;
-const passages = $('#passages');
-$('#findPassage').onclick = () => {
-  if (!nb) return alert('Create a notebook first.');
-  $('#matches').replaceChildren();
-  $('#phraseStatus').textContent = '';
-  passages.showModal();
-};
-$('#closePassages').onclick = () => passages.close();
-passages.onclose = () => { searchVersion++; };
-$('#phraseForm').onsubmit = async event => {
-  event.preventDefault();
-  const version = ++searchVersion;
-  const status = $('#phraseStatus');
-  $('#matches').replaceChildren();
-  status.textContent = 'Searching…';
-  try {
-    const data = await post('/notebooks/' + nb + '/passages', {phrase: $('#phrase').value, source_ids: selected()});
-    if (version !== searchVersion) return;
-    status.textContent = data.more ? 'Showing the first 50 passages.' : data.hits.length + ' matching passages.';
-    for (const hit of data.hits) {
-      const button = document.createElement('button');
-      button.className = 'btn';
-      button.textContent = hit.source + (hit.page ? ' · p. ' + hit.page : '');
-      button.onclick = () => { passages.close(); openSource(hit); };
-      const excerpt = document.createElement('p');
-      excerpt.textContent = hit.snippet;
-      $('#matches').append(button, excerpt);
-    }
-  } catch (error) {
-    if (version === searchVersion) status.textContent = error.message;
-  }
-};
-
 /* ---------- viewer ---------- */
   #viewer { width:0; flex:none; overflow:hidden; border-left:1px solid var(--line); background:var(--panel); transition:width .2s; }
   body.viewer-open #viewer { width:46%; }
@@ -203,6 +169,80 @@ $('#phraseForm').onsubmit = async event => {
     body.viewer-open #viewer { position:fixed; inset:0 0 0 12%; width:auto; z-index:25; }
     .act .lbl { display:none; }
   }
+  :root[data-theme=light] { --bg:#fff; --side:#f5f8f8; --accent:#006a60; --soft:#e0f2ee; --line:#dce4e3; --muted:#58696c; --hover:#e9efee; --text:#19272a; }
+  body { font:14px/1.5 "Segoe UI",sans-serif; }
+  .brand { font:600 18px "Segoe UI",sans-serif; }
+  #side,.side-in { width:235px; }
+  .side-top { padding:22px 12px 20px; }
+  #folderButton { background:#00685e;color:white;justify-content:center;padding:11px;font-weight:600; }
+  #top { min-height:60px; padding:0 14px; gap:5px; border-bottom:1px solid var(--line); }
+  #title { display:block;font-size:23px;font-weight:650;color:var(--text);padding:16px 20px 6px; }
+  #top [aria-pressed=true] { background:var(--soft);color:var(--accent);font-weight:600; }
+  #srcSec { display:flex;flex-direction:column;overflow:hidden;flex:1;margin:0; }
+  #srcSec .sec-b { display:flex;flex-direction:column;min-height:0;flex:1; }
+  #srcHead { padding:6px 20px;cursor:default; }
+  #srcHead .chev {display:none}
+  #srcFilter { margin:6px 16px;width:calc(100% - 32px);padding:10px 12px; }
+  #sources { flex:1;max-height:none;padding:0; }
+  .srcbar { padding:8px 18px 14px;gap:8px;flex-wrap:wrap; }
+  .src { padding:13px 15px;gap:12px;border-top:1px solid var(--line);border-radius:0;border-left:3px solid transparent; }
+  .src.active { border-left-color:var(--accent);background:var(--soft); }
+  .src .nm { font-weight:600;font-size:15px;white-space:normal;overflow-wrap:anywhere; }
+  .nm small { display:block;font-size:12px;font-weight:400;color:var(--muted);margin-top:4px; }
+  .src .acts { flex-wrap:wrap;max-width:84px;opacity:.72; }
+  #srcSec .row2,#findPassage {margin:6px 15px;}
+  #findPassage { color:var(--accent); }
+  .side-bottom { overflow-wrap:anywhere; }
+  #importReport {border-top:1px solid var(--line);padding:14px 18px;}
+  progress {width:100%;height:10px;accent-color:var(--accent);}
+  #counts {display:flex;gap:9px;flex-wrap:wrap;}
+  #counts button {color:var(--accent);background:none;border:0;padding:0;font-size:12px;}
+  #reportList { max-height:60vh;overflow:auto;overflow-wrap:anywhere; }
+  #viewer {position:relative;transition:none;}
+  body.viewer-open #viewer { width:clamp(335px,var(--reading,44vw),calc(100% - 310px)); }
+  #viewer .inner {min-width:0;}
+  #divider {width:7px;position:absolute;inset:0 auto 0 0;cursor:col-resize;touch-action:none;}
+  #divider:hover {background:var(--soft);}
+  #vBody {overflow:auto;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--side);}
+  #vBody img {display:block;margin:auto;box-shadow:0 1px 5px #0002;}
+  #pageTools {text-align:center;padding:6px;border-bottom:1px solid var(--line);}
+  #askDoc {margin:10px;color:var(--accent);}
+  body:not(.chatting) :is(#chat,#composerWrap,#clear),body.chatting :is(#srcSec,#title) {display:none;}
+  #semanticState {display:block;margin:4px 0;}
+  #passages {display:flex;flex-direction:column;min-height:0;flex:1;}
+  #phraseForm .btn {padding:8px 14px;border:none;border-radius:8px;background:#00685e;color:white;}
+  #phraseForm {display:flex;gap:8px;margin:6px 16px;}
+  #phraseStatus {color:var(--muted);font-size:13px;margin:10px 18px;}
+  #matches .result {display:block;text-align:left;width:100%;padding:16px;background:none;border:none;border-top:1px solid var(--line);border-left:3px solid transparent;}
+  #matches .result:hover,#matches .active {background:var(--soft);border-left-color:var(--accent);}
+  #matches p {margin:5px 0 0;color:var(--muted);}
+  .result strong {display:block;font-size:15px;}
+  .searching #srcFilter,.searching #sources,.searching #srcHead {display:none;}
+  #matches {flex:1;}
+  #srcFilter,#phrase {min-width:0;}
+  .gen .side-btn {font-size:12px;padding:8px 4px;}
+  #retry[hidden] {display:none;}
+  .src .nm small {letter-spacing:.01em;}
+  #pageTools button {font-size:18px;}
+  #pageTools button:disabled {opacity:.4;}
+  #srcSec .row2 {margin-top:0;}
+  .result .page {float:right;font-weight:400;font-size:13px;color:var(--muted);}
+  #vTitle {font-weight:600;}
+  #inboxPath {font-size:11px;}
+  #notebooks {margin:8px 4px;display:grid;gap:4px;}
+  #notebooks button {padding:8px;border:0;border-radius:6px;text-align:left;overflow-wrap:anywhere;background:transparent;}
+  #notebooks [aria-current=true] {background:var(--soft);color:var(--accent);font-weight:600;}
+  #notebooks button:hover {background:var(--hover);}
+  #nbSelect {display:none;}
+  #delNb {font-size:12px;width:auto;gap:6px;display:flex;}
+  #delNb:after {content:"Remove notebook";}
+  #phrase {width:75%;border:1px solid var(--line);padding:10px;border-radius:8px;background:var(--bg);color:var(--text);}
+  #matches {max-height:58vh;overflow:auto;overflow-wrap:anywhere;}
+  #matches p {font-size:14px;line-height:1.55;}
+  mark {background:#ffe486;color:#282214;}
+  @media(max-width:1100px){body.viewer-open #viewer {width:var(--reading,41vw)} .src .acts {max-width:30px;} }
+  @media(max-width:820px){body.viewer-open #viewer {width:auto;} }
+  [hidden] {display:none!important;}
 </style>
 </head>
 <body>
@@ -213,51 +253,63 @@ $('#phraseForm').onsubmit = async event => {
       <button class="icon-btn" id="collapseLeft" title="Hide sidebar" data-icon="sidebar"></button>
     </div>
     <div class="side-scroll">
+      <button class="side-item" id="folderButton">＋ Add folder</button>
+      <input id="folder" type="file" webkitdirectory multiple hidden>
       <button class="side-item" id="newNb"><span data-icon="plus"></span>New notebook</button>
       <div class="sec">
         <div class="sec-h">Notebook</div>
-        <div class="nbrow"><select id="nbSelect"></select><button class="icon-btn" id="delNb" title="Delete this notebook" data-icon="trash"></button></div>
+        <div id="notebooks"></div><div class="nbrow"><select id="nbSelect"></select><button class="icon-btn" id="delNb" title="Delete this notebook" data-icon="trash"></button></div>
       </div>
-      <div class="sec" id="srcSec">
-        <div class="sec-h clickable" id="srcHead"><span>Papers <span id="srcCount"></span></span><span class="chev" data-icon="chev"></span></div>
-        <div class="sec-b">
-          <input type="text" id="srcFilter" placeholder="Filter by title, author, year…" autocomplete="off">
-          <div class="srcbar"><span id="selInfo" class="muted"></span><span><a id="tickShown">Select shown</a> · <a id="untick">Clear</a></span></div>
-          <div id="sources"></div><button class="side-btn" id="findPassage">Find a word or phrase…</button>
-          <div class="row2">
-            <button class="side-btn" id="upload" title="PDF, Word, PowerPoint, Excel, CSV, HTML, TXT, MD"><span data-icon="plus"></span>Add files</button>
-            <button class="side-btn" id="exportBib" title="Download BibTeX of the ticked papers (or all papers)"><span data-icon="download"></span>.bib</button>
-          </div>
-          <input type="file" id="file" accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.html,.htm" multiple hidden>
-          <div class="hint">Tick papers to limit questions and summaries to them. ⚠ = title/authors not identified for sure. Click ✎ to fix.</div>
-        </div>
-      </div>
-      <div class="sec">
-        <div class="sec-h">Generate from selected</div>
+      <details class="sec" id="writing">
+        <summary style="cursor:pointer;padding:8px">Writing tools</summary>
         <div class="gen">
           <button class="side-btn" data-gen="summary">Summary</button><button class="side-btn" data-gen="study_guide">Study guide</button>
           <button class="side-btn" data-gen="faq">FAQ</button><button class="side-btn" data-gen="briefing">Briefing</button>
           <button class="side-btn" data-gen="gaps">Research gaps</button><button class="side-btn" data-gen="proposal">Proposal</button>
         </div>
         <div class="gen" style="margin-top:6px"><button class="side-btn" id="writeBtn" style="grid-column:1/-1">✎ Write something…</button></div>
-      </div>
+      </details>
     </div>
-    <div class="side-bottom"><div id="inbox"></div><div id="inboxPath"></div></div>
+    <div class="side-bottom">
+      <label><input id="semantic" type="checkbox"> Semantic search</label>
+      <span id="semanticState"></span><button class="side-btn" id="retry" hidden>Retry</button><div id="inbox"></div><div id="inboxPath"></div></div>
   </div></aside>
 
   <main>
     <div id="top">
       <button class="icon-btn" id="openLeft" title="Show sidebar" data-icon="sidebar"></button>
-      <span id="title"></span>
+      <button class="ghost" id="libraryTab" aria-pressed="true">Library</button>
+      <button class="ghost" id="chatTab" aria-pressed="false">Chat</button>
       <span class="spacer"></span>
-      <button class="ghost" id="clear" title="Clear this chat (this browser only)">Clear chat</button>
+      <button class="ghost" id="clear" title="Clear this chat (this notebook)">Clear chat</button>
       <button class="icon-btn" id="openSettings" title="AI model &amp; API key" data-icon="gear"></button>
       <button class="icon-btn" id="theme" title="Light / dark"></button>
     </div>
+    <span id="title"></span>      <div class="sec" id="srcSec">
+        <div class="sec-h clickable" id="srcHead"><span>Documents <span id="srcCount"></span></span><span class="chev" data-icon="chev"></span></div>
+        <div class="sec-b">
+          <input type="text" id="srcFilter" placeholder="Filter by title, author, year…" autocomplete="off">
+          <div class="srcbar"><span id="selInfo" class="muted"></span><span><a id="tickShown">Select shown</a> · <a id="untick">Clear</a></span></div>
+          <div id="sources"></div>
+          <div id="passages" hidden>
+            <form id="phraseForm">
+              <input id="phrase" aria-label="Exact phrase" placeholder="Find an exact phrase…" required>
+              <button class="btn primary">Search</button>
+            </form>
+            <p id="phraseStatus" role="status"></p><div id="matches"></div>
+          </div>
+          <button class="side-btn" id="findPassage">Search inside documents…</button>
+          <div class="row2">
+            <button class="side-btn" id="upload" title="PDF, Word, PowerPoint, Excel, CSV, HTML, TXT, MD"><span data-icon="plus"></span>Add files</button>
+            <button class="side-btn" id="exportBib" title="Download BibTeX of the ticked documents (or all documents)"><span data-icon="download"></span>.bib</button>
+          </div>
+          <input type="file" id="file" accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.html,.htm" multiple hidden>
+        </div></div>
+    <div id="importReport" hidden><strong id="batchTitle"></strong><progress id="progress"></progress><div id="counts"></div></div>
     <div id="chat"><div id="thread"></div></div>
     <div id="composerWrap">
       <div id="composer">
-        <textarea id="q" rows="1" placeholder="Ask about your papers…" autocomplete="off"></textarea>
+        <textarea id="q" rows="1" placeholder="Ask about your documents…" autocomplete="off"></textarea>
         <div class="comp-row">
           <button class="icon-btn" id="plusBtn" title="Add files" data-icon="plus"></button>
           <span class="spacer"></span>
@@ -265,13 +317,16 @@ $('#phraseForm').onsubmit = async event => {
           <button id="send" title="Send (Enter)" disabled data-icon="send"></button>
         </div>
       </div>
-      <div class="foot" id="foot">Answers come only from your papers. Check important details in the original.</div>
+      <div class="foot" id="foot">Answers come only from your documents. Check important details in the original.</div>
     </div>
   </main>
 
-  <div id="viewer"><div class="inner">
+  <div id="viewer"><div id="divider"></div><div class="inner">
     <div class="vh"><span id="vTitle">Viewer</span><button class="icon-btn" id="vClose" title="Close viewer" data-icon="x"></button></div>
-    <div id="vBody"></div>
+    <div id="pageTools" hidden>
+      <button class="ghost" id="previous">‹</button> <span id="pageNumber"></span> <button class="ghost" id="next">›</button>
+      <button class="ghost" id="smaller">−</button> <span id="zoom"></span> <button class="ghost" id="larger">+</button>
+    </div><div id="vBody"></div><button id="askDoc" class="side-btn">Ask about this document</button>
   </div></div>
 </div>
 
@@ -285,14 +340,10 @@ $('#phraseForm').onsubmit = async event => {
   <div id="setMsg" style="margin-top:8px;font-size:13.5px"></div>
   <div class="actions"><button id="setSave" class="btn primary">Save</button><button id="setCancel" class="btn">Cancel</button></div>
 </dialog>
-<dialog id="passages"><h3>Find a passage</h3>
-<form id="phraseForm"><label for="phrase">Word or exact phrase in selected documents</label>
-<input id="phrase" required><button class="btn primary">Search</button></form>
-<p id="phraseStatus" role="status"></p><div id="matches"></div>
-<button class="btn" id="closePassages">Close</button></dialog>
+<dialog id="report"><h3 id="reportTitle"></h3><div id="reportList"></div><form method="dialog"><button class="btn">Close</button></form></dialog>
 <dialog id="writeDlg">
-  <h3>Write something from the selected papers</h3>
-  <label>What should it write? (uses only the papers you ticked, or all papers if none are ticked)</label>
+  <h3>Write something from the selected documents</h3>
+  <label>What should it write? (uses only the documents you ticked, or all documents if none are ticked)</label>
   <textarea id="writeText" rows="5" placeholder="e.g. Write a 600-word literature review on crystallization kinetics. / Draft the introduction of a proposal on thermal poling. / List the methods used and compare them in a table."></textarea>
   <div class="actions"><button id="writeGo" class="btn primary">Write</button><button id="writeCancel" class="btn">Cancel</button></div>
 </dialog>
@@ -354,7 +405,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 
 async function api(path, opts = {}) {
   const r = await fetch('/api' + path, opts);
-  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} const err = new Error(m); err.status = r.status; throw err; }
   return r.json();
 }
 const post = (path, body) => api(path, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
@@ -370,6 +421,7 @@ function copyText(text) {  // navigator.clipboard needs https/localhost; fall ba
 
 /* ---------- markdown + math ---------- */
 function md(text) {
+  if (!window.marked || !window.DOMPurify) return esc(text);
   const maths = [];
   const stash = (tex, display) => { maths.push([tex, display]); return `⟦M${maths.length - 1}⟧`; };
   const t = text
@@ -474,13 +526,13 @@ function drawBot(m) {
   }
   $('#thread').append(row); scrollDown(); return row;
 }
-const PROMPTS = ['Summarize the key findings', 'Compare the methods used across these papers', 'What are the open questions or limitations?'];
+const PROMPTS = ['Summarize the key findings', 'Compare the methods used across these documents', 'What are the open questions or limitations?'];
 function showEmpty() {
   const n = Object.keys(sources).length;
   const d = document.createElement('div'); d.className = 'empty';
   d.innerHTML = `<div class="hello">What would you like to know?</div><div class="sub">${!nb ? 'Create a notebook to get started.' : n
     ? `Ask about the ${n} paper${n > 1 ? 's' : ''} in this notebook, or tick a few on the left to narrow it down.`
-    : 'Add papers on the left, or drop PDFs into the inbox folder, to get started.'}</div>`;
+    : 'Add documents on the left, or drop PDFs into the inbox folder, to get started.'}</div>`;
   if (n) {
     const c = document.createElement('div'); c.className = 'chips';
     PROMPTS.forEach(p => { const b = document.createElement('button'); b.className = 'chip'; b.textContent = p; b.onclick = () => ask(p); c.append(b); });
@@ -494,11 +546,39 @@ function renderChat() {
   for (const m of chat) m.role === 'user' ? addUser(m.text) : drawBot(m);
 }
 const key = () => 'chat:' + nb;
-const saveChat = () => ls.set(key(), JSON.stringify(chat.slice(-100)));
-function loadChat() { try { chat = JSON.parse(ls.get(key()) || '[]'); } catch { chat = []; } }
+let historySave = Promise.resolve();
+function saveChat() {
+  if (!nb) return;
+  const path = '/notebooks/' + nb + '/history';
+  const body = JSON.stringify(chat.slice(-100));
+  historySave = historySave.then(() => api(path, {method:'PUT', headers:{'Content-Type':'application/json'}, body}))
+    .catch(error => addError(error.message));
+}
+async function loadChat() {
+  const target = nb;
+  chat = [];
+  if (target) {
+    await historySave;
+    const saved = await api('/notebooks/' + target + '/history');
+    if (target !== nb) return;
+    if (saved) chat = saved;
+    else {
+      try { chat = JSON.parse(ls.get(key()) || '[]'); } catch { chat = []; }
+      if (chat.length) saveChat();
+    }
+  }
+  renderChat();
+}
 
 /* ---------- asking ---------- */
-function setBusy(v) { busy = v; fit(); }
+function setBusy(v) {
+  busy = v;
+  for (const id of ['#nbSelect','#newNb','#clear']) $(id).disabled = v;
+  $('#delNb').disabled = v || importing;
+  $('#folderButton').disabled = $('#upload').disabled = v || importing;
+  if (v) viewChat(true);
+  fit();
+}
 async function ask(q) {
   q = q.trim(); if (!q || busy) return;
   if (!nb) { alert('Create a notebook first.'); return; }
@@ -506,7 +586,7 @@ async function ask(q) {
   setBusy(true);
   const history = chat.filter(m => m.kind !== 'gen').map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
   chat.push({ role: 'user', text: q }); clearEmpty(); addUser(q);
-  const wait = addThinking('Searching your papers…');
+  const wait = addThinking('Searching your documents…');
   try {
     const r = await post(`/notebooks/${nb}/chat`, { question: q, history, source_ids: selected(), model: cfg.model || null });
     wait.remove(); const m = { role: 'bot', text: r.answer, cites: r.citations }; chat.push(m); drawBot(m);
@@ -519,7 +599,7 @@ async function runGen(kind, label, instruction) {
   setBusy(true); clearEmpty();
   const u = { role: 'user', kind: 'gen', text: instruction ? `Write: ${instruction}` : `Generate: ${label}` };
   chat.push(u); addUser(u.text);
-  const wait = addThinking(instruction ? 'Writing from your papers…' : `Writing the ${label.toLowerCase()}…`);
+  const wait = addThinking(instruction ? 'Writing from your documents…' : `Writing the ${label.toLowerCase()}…`);
   try {
     const r = await post(`/notebooks/${nb}/generate`, { kind, instruction: instruction || null, source_ids: selected(), model: cfg.model || null });
     wait.remove(); const m = { role: 'bot', kind: 'gen', text: r.text }; chat.push(m); drawBot(m);
@@ -557,21 +637,24 @@ function fillModels() {
       '<option value="__manage__">⚙ Manage models…</option>'
     : '<option value="__manage__">Connect an AI model…</option>';
   sel.value = cfg.model || '__manage__';
-  $('#foot').textContent = cfg.models.length ? 'Answers come only from your papers. Check important details in the original.'
+  $('#foot').textContent = cfg.models.length ? 'Answers come only from your documents. Check important details in the original.'
     : '⚠ No AI model connected yet. Click the gear icon (top right) to add one.';
 }
 $('#openSettings').onclick = () => openSettings(false);
 
 let searchVersion = 0;
 const passages = $('#passages');
+function searchMode(active) {
+  searchVersion++;
+  $('#srcSec').classList.toggle('searching', active);
+  passages.hidden = !active;
+  $('#findPassage').textContent = active ? 'Back to documents' : 'Search inside documents…';
+  if (active) $('#phrase').focus();
+}
 $('#findPassage').onclick = () => {
-  if (!nb) return alert('Create a notebook first.');
-  $('#matches').replaceChildren();
-  $('#phraseStatus').textContent = '';
-  passages.showModal();
+  if (!nb) return alert('Add documents to get started.');
+  searchMode(passages.hidden);
 };
-$('#closePassages').onclick = () => passages.close();
-passages.onclose = () => { searchVersion++; };
 $('#phraseForm').onsubmit = async event => {
   event.preventDefault();
   const version = ++searchVersion;
@@ -579,17 +662,30 @@ $('#phraseForm').onsubmit = async event => {
   $('#matches').replaceChildren();
   status.textContent = 'Searching…';
   try {
-    const data = await post('/notebooks/' + nb + '/passages', {phrase: $('#phrase').value, source_ids: selected()});
+    const phrase = $('#phrase').value.trim();
+    const data = await post('/notebooks/' + nb + '/passages', {phrase, source_ids: selected()});
     if (version !== searchVersion) return;
-    status.textContent = data.more ? 'Showing the first 50 passages.' : data.hits.length + ' matching passages.';
+    status.textContent = data.more ? 'Showing the first 50 passages.' : data.hits.length + (data.hits.length === 1 ? ' matching passage' : ' matching passages');
     for (const hit of data.hits) {
       const button = document.createElement('button');
-      button.className = 'btn';
-      button.textContent = hit.source + (hit.page ? ' · p. ' + hit.page : '');
-      button.onclick = () => { passages.close(); openSource(hit); };
+      button.className = 'result';
+      const title = sources[hit.source_id]?.meta?.title || hit.source;
+      button.innerHTML = '<strong><span class="page">' + (hit.page ? 'p. ' + hit.page : '') + '</span>' + esc(title) + '</strong>';
+      button.onclick = () => {
+        document.querySelectorAll('#matches .active').forEach(item => item.classList.remove('active'));
+        button.classList.add('active');
+        openSource({...hit, phrase});
+      };
       const excerpt = document.createElement('p');
-      excerpt.textContent = hit.snippet;
-      $('#matches').append(button, excerpt);
+      const at = hit.snippet.toLowerCase().indexOf(phrase.toLowerCase());
+      if (at < 0) excerpt.textContent = hit.snippet;
+      else {
+        const match = document.createElement('mark');
+        match.textContent = hit.snippet.slice(at, at + phrase.length);
+        excerpt.append(hit.snippet.slice(Math.max(0,at-100), at), match, hit.snippet.slice(at+phrase.length, at+phrase.length+200));
+      }
+      button.append(excerpt);
+      $('#matches').append(button);
     }
   } catch (error) {
     if (version === searchVersion) status.textContent = error.message;
@@ -597,34 +693,124 @@ $('#phraseForm').onsubmit = async event => {
 };
 
 /* ---------- viewer ---------- */
-function openSource(c) {
-  const s = sources[c.source_id];
+let reader = null, previewVersion = 0, imageURL, zoom = 100;
+function closeReader() {
+  previewVersion++;
+  reader = null;
+  document.body.classList.remove('viewer-open');
+  $('#vBody').replaceChildren();
+  if (imageURL) URL.revokeObjectURL(imageURL);
+  document.querySelectorAll('.src.active').forEach(row => row.classList.remove('active'));
+}
+async function openSource(hit) {
+  const request = ++previewVersion;
+  if (reader?.source_id !== hit.source_id) zoom = 100;
+  reader = hit;
   document.body.classList.add('viewer-open');
-  $('#vTitle').textContent = c.source + (c.page ? ' — p.' + c.page : '');
-  const box = $('#vBody'); box.innerHTML = '';
-  if (s && s.has_file) {
-    const f = document.createElement('iframe');
-    f.src = `/api/sources/${c.source_id}/file#page=${c.page || 1}`; box.append(f);
-  } else {
-    const isPdf = /\.pdf$/i.test(c.source);
-    box.innerHTML = `<div class="pad"><p class="muted">${isPdf
-      ? 'The original PDF was not stored (it was added before the viewer existed). Remove and re-add it to enable the viewer.'
-      : 'Only PDFs can be previewed.'}</p>${c.snippet ? `<b>Excerpt</b><p>${esc(c.snippet)}…</p>` : ''}</div>`;
+  document.querySelectorAll('.src').forEach(row => {
+    row.classList.toggle('active', +row.querySelector('input').value === hit.source_id);
+  });
+  const box = $('#vBody');
+  box.textContent = 'Opening…';
+  $('#vTitle').textContent = hit.source;
+  $('#pageTools').hidden = true;
+  try {
+    const phrase = encodeURIComponent(hit.phrase || '');
+    const response = await fetch('/api/sources/' + hit.source_id + '/preview?page=' + (hit.page || 1) + '&phrase=' + phrase);
+    if (!response.ok) throw new Error('Could not open this page.');
+    if (response.headers.get('Content-Type').includes('json')) {
+      const result = await response.json();
+      if (request === previewVersion) box.textContent = result.text;
+      return;
+    }
+    const blob = await response.blob();
+    if (request !== previewVersion) return;
+    if (imageURL) URL.revokeObjectURL(imageURL);
+    imageURL = URL.createObjectURL(blob);
+    const image = new Image();
+    image.src = imageURL;
+    image.alt = hit.source + ' page ' + hit.page;
+    image.style.width = zoom + '%';
+    box.replaceChildren(image);
+    box.scrollTop = 0;
+    $('#pageTools').hidden = false;
+    const count = +response.headers.get('X-Page-Count');
+    $('#pageNumber').textContent = hit.page + ' / ' + count;
+    $('#previous').disabled = hit.page <= 1;
+    $('#next').disabled = hit.page >= count;
+    $('#zoom').textContent = zoom + '%';
+  } catch (error) {
+    if (request === previewVersion) box.textContent = error.message;
   }
 }
-$('#vClose').onclick = () => document.body.classList.remove('viewer-open');
-
+$('#previous').onclick = () => openSource({...reader, page: reader.page - 1});
+$('#next').onclick = () => openSource({...reader, page: reader.page + 1});
+function resizePage(delta) {
+  zoom = Math.max(50, Math.min(250, zoom + delta));
+  $('#vBody img').style.width = zoom + '%';
+  $('#zoom').textContent = zoom + '%';
+}
+$('#larger').onclick = () => resizePage(20);
+$('#smaller').onclick = () => resizePage(-20);
+$('#vClose').onclick = closeReader;
+$('#divider').onpointerdown = event => {
+  const divider = event.currentTarget;
+  divider.setPointerCapture(event.pointerId);
+  divider.onpointermove = move => {
+    const available = innerWidth - $('#side').offsetWidth - 295;
+    $('#viewer').style.setProperty('--reading', Math.max(330, Math.min(available, innerWidth - move.clientX)) + 'px');
+  };
+  divider.onlostpointercapture = () => { divider.onpointermove = null; };
+};
+function viewChat(on) {
+  document.body.classList.toggle('chatting', on);
+  $('#chatTab').setAttribute('aria-pressed', on);
+  $('#libraryTab').setAttribute('aria-pressed', !on);
+  $('#writing').open = on;
+  if (on) { fit(); scrollDown(); $('#q').focus(); }
+}
+$('#chatTab').onclick = () => viewChat(true);
+$('#libraryTab').onclick = () => viewChat(false);
+$('#askDoc').onclick = () => {
+  document.querySelectorAll('.srcCheck').forEach(box => box.checked = +box.value === reader.source_id);
+  updateSel();
+  viewChat(true);
+};
 /* ---------- notebooks & sources ---------- */
+function renderNotebooks() {
+  $('#notebooks').replaceChildren();
+  for (const option of $('#nbSelect').options) {
+    const button = document.createElement('button');
+    button.setAttribute('aria-current',option.selected);
+    button.textContent = option.textContent;
+    button.onclick = () => {
+      if (busy || option.selected) return;
+      $('#nbSelect').value = option.value;
+      switchNb();
+    };
+    $('#notebooks').append(button);
+  }
+  $('#delNb').hidden = !nb;
+}
 async function loadNotebooks(keep) {
   const list = await api('/notebooks');
   $('#nbSelect').innerHTML = list.map(n => `<option value="${n.id}">${esc(n.name)}</option>`).join('');
   if (keep) $('#nbSelect').value = keep;
-  switchNb();
+  await switchNb();
 }
-function switchNb() {
+async function switchNb() {
+  closeReader();
+  searchMode(false);
+  $('#matches').replaceChildren();
+  $('#phrase').value = $('#phraseStatus').textContent = '';
+  sources = {};
+  $('#sources').replaceChildren();
+  $('#srcFilter').value = '';
+  viewChat(false);
   nb = $('#nbSelect').value ? +$('#nbSelect').value : null;
-  $('#title').textContent = nb ? $('#nbSelect').selectedOptions[0].textContent : '';
-  loadChat(); renderChat(); loadSources();
+  renderNotebooks();
+  $('#title').textContent = nb ? $('#nbSelect').selectedOptions[0].textContent : 'Your library';
+  await Promise.all([loadChat(),loadSources()]);
 }
 const authStr = list => (list || []).map(a => a.given ? `${a.family}, ${a.given}` : a.family).join('; ');
 const tip = x => { const m = x.meta || {};
@@ -633,7 +819,7 @@ const tip = x => { const m = x.meta || {};
 const selected = () => [...document.querySelectorAll('.srcCheck:checked')].map(c => +c.value);
 function updateSel() {
   const n = selected().length;
-  $('#selInfo').textContent = n ? `${n} selected` : 'Searching all papers';
+  $('#selInfo').textContent = n ? `${n} selected` : 'Searching all documents';
 }
 function applyFilter() {
   const f = $('#srcFilter').value.trim().toLowerCase(); let shown = 0;
@@ -643,21 +829,23 @@ function applyFilter() {
   updateSel();
 }
 async function loadSources() {
-  sources = {};
-  if (!nb) { $('#sources').innerHTML = '<div class="hint">No notebook yet.</div>'; applyFilter(); return; }
+  const target = nb;
+  if (!nb) { $('#sources').innerHTML = '<div class="pad"><h3>Add your first documents</h3>Choose Add folder or Add files to create your library. Search works without an AI account.</div>'; applyFilter(); return; }
   const s = await api(`/notebooks/${nb}/sources`);
+  if (target !== nb) return;
+  sources = {};
   const keep = new Set(selected());
   s.forEach(x => sources[x.id] = x);
   $('#sources').innerHTML = s.length ? s.map(x => {
     const m = x.meta || {};
     const q = [x.name, m.title, authStr(m.authors), m.year, m.journal].filter(Boolean).join(' ').toLowerCase();
-    const warn = /\.pdf$/i.test(x.name) && (x.meta_status === 'review' || x.meta_status === 'none');  // only papers can be 'unidentified'
+    const warn = /\.pdf$/i.test(x.name) && (x.meta_status === 'review' || x.meta_status === 'none');  // only documents can be 'unidentified'
     return `<div class="src" data-q="${esc(q)}"><input type="checkbox" class="srcCheck" value="${x.id}"${keep.has(x.id) ? ' checked' : ''}>` +
-      `<span class="nm" data-open="${x.id}" title="${esc(tip(x))}">${warn ? '⚠ ' : ''}${esc(x.name)}</span>` +
+      `<span class="nm" data-open="${x.id}" title="${esc(tip(x))}">${warn ? '⚠ ' : ''}${esc(m.title || x.name)}<small>${esc([x.name.split('.').pop().toUpperCase(), (m.authors || [])[0]?.family, m.year, x.chars.toLocaleString() + ' characters'].filter(Boolean).join(' · '))}</small></span>` +
       `<span class="acts"><button class="icon-btn sm" data-cite="${x.id}" title="Cite (BibTeX, APA, ACS, IEEE)">${ico('quote')}</button>` +
       `<button class="icon-btn sm" data-edit="${x.id}" title="Edit title / authors / year">${ico('pencil')}</button>` +
       `<button class="icon-btn sm" data-del="${x.id}" title="Remove from library">${ico('x')}</button></span></div>`;
-  }).join('') : '<div class="hint">No papers yet. Click “Add files” or drop PDFs into the inbox folder.</div>';
+  }).join('') : '<div class="hint">No documents yet. Click “Add files” or drop PDFs into the inbox folder.</div>';
   applyFilter();
   if (!chat.length) renderChat();
 }
@@ -665,44 +853,148 @@ $('#srcFilter').oninput = applyFilter;
 $('#sources').onchange = updateSel;
 $('#tickShown').onclick = () => { document.querySelectorAll('#sources .src:not([hidden]) .srcCheck').forEach(c => c.checked = true); updateSel(); };
 $('#untick').onclick = () => { document.querySelectorAll('.srcCheck').forEach(c => c.checked = false); updateSel(); };
-$('#srcHead').onclick = () => $('#srcSec').classList.toggle('collapsed');
+
 $('#nbSelect').onchange = switchNb;
 $('#newNb').onclick = async () => {
   const name = prompt('Notebook name?'); if (!name) return;
   const r = await post('/notebooks', { name }); loadNotebooks(r.id);
 };
 $('#delNb').onclick = async () => {
-  if (nb && confirm('Delete this notebook and all its papers?')) {
+  if (nb && confirm('Delete this notebook and all its documents?')) {
     await api('/notebooks/' + nb, { method: 'DELETE' });
     try { localStorage.removeItem(key()); } catch {}
     loadNotebooks();
   }
 };
-$('#upload').onclick = () => nb ? $('#file').click() : alert('Create a notebook first.');
-$('#file').onchange = async e => {
-  const files = [...e.target.files], errs = []; let done = 0;
-  const target = nb;
-  const status = () => $('#inbox').textContent = `📥 Indexing ${done}/${files.length}… (the first run downloads the embedding model)`;
-  status();
-  const next = async () => {  // three files at a time: one waits for the network while another is embedded
-    while (queue.length) {
-      const f = queue.shift(); const fd = new FormData(); fd.append('file', f);
-      try { await api(`/notebooks/${target}/sources`, { method: 'POST', body: fd }); }
-      catch (err) { errs.push(f.name + ': ' + err.message); }
-      done++; status();
+function classifyImport(file) {
+  const name = file.webkitRelativePath || file.name;
+  if (/(^|[\\/])\.git([\\/]|$)/i.test(name))
+    return {name, state:'Skipped', error:'Internal Git file'};
+  if (!/\.(pdf|docx|pptx|xlsx|csv|txt|md|html?)$/i.test(file.name))
+    return {name, state:'Skipped', error:'Unsupported file type'};
+  return {name, state:'Queued'};
+}
+let batch = [], importing = false;
+const report = $('#report');
+function showReport(state) {
+  $('#reportTitle').textContent = state;
+  $('#reportList').replaceChildren();
+  const rows = batch.filter(item => item.state === state);
+  if (state === 'Failed') {
+    const groups = new Map();
+    for (const file of rows) {
+      const reason = file.error || 'Unknown error';
+      if (!groups.has(reason)) groups.set(reason, []);
+      groups.get(reason).push(file.name);
     }
-  };
-  const queue = [...files];
-  await Promise.all([next(), next(), next()]);
-  $('#inbox').textContent = ''; e.target.value = ''; loadSources();
-  if (errs.length) alert(errs.join('\n'));
+    for (const [reason,names] of [...groups].sort((a,b)=>b[1].length-a[1].length)) {
+      const group = document.createElement('details');
+      const heading = document.createElement('summary');
+      heading.textContent = names.length + ' × ' + reason;
+      group.append(heading);
+      for (const name of names) {
+        const row = document.createElement('p');
+        row.textContent = name;
+        group.append(row);
+      }
+      $('#reportList').append(group);
+    }
+    report.showModal();
+    return;
+  }
+  for (const file of rows) {
+    const row = document.createElement('p');
+    row.textContent = file.name + (file.error ? ' — ' + file.error : '');
+    $('#reportList').append(row);
+  }
+  report.showModal();
+}
+function updateReport() {
+  const counts = $('#counts');
+  counts.replaceChildren();
+  let queued = 0;
+  for (const state of ['Searchable', 'Queued', 'Duplicate', 'Skipped', 'Failed']) {
+    const n = batch.filter(item => item.state === state).length;
+    if (state === 'Queued') queued = n;
+    const button = document.createElement('button');
+    button.textContent = n + ' ' + state.toLowerCase();
+    button.disabled = !n;
+    button.onclick = () => showReport(state);
+    counts.append(button);
+  }
+  $('#progress').max = batch.length;
+  $('#progress').value = batch.length - queued;
+  $('#batchTitle').textContent = 'Import · ' + batch.length + (batch.length === 1 ? ' file' : ' files');
+  $('#importReport').hidden = false;
+}
+$('#folderButton').onclick = () => $('#folder').click();
+$('#upload').onclick = () => $('#file').click();
+$('#folder').onchange = $('#file').onchange = async event => {
+  const files = Array.from(event.target.files);
+  event.target.value = '';
+  if (!files.length) return;
+  if (importing || busy) return alert('Please wait for the current task to finish.');
+  importing = true;
+  $('#folderButton').disabled = $('#upload').disabled = $('#delNb').disabled = true;
+  try {
+    if (!nb) {
+      const first = await post('/notebooks', {name:'Library'});
+      await loadNotebooks(first.id);
+    }
+    const target = nb;
+    batch = files.map(classifyImport);
+    updateReport();
+    let cursor = 0;
+    async function consume() {
+      while (cursor < files.length) {
+        const index = cursor++;
+        const item = batch[index];
+        if (item.state === "Skipped") continue;
+        const form = new FormData();
+        form.append('file', files[index]);
+        try {
+          await api('/notebooks/' + target + '/sources', {method:'POST', body:form});
+          item.state = 'Searchable';
+        } catch (error) {
+          item.state = error.status === 409 ? 'Duplicate' : 'Failed';
+          item.error = error.message;
+        }
+        updateReport();
+        if (target === nb && (index === 0 || index % 10 === 9)) await loadSources().catch(console.error);
+      }
+    }
+    await Promise.all([consume(), consume()]);
+    if (target === nb) await loadSources();
+  } catch (error) { alert(error.message); }
+  finally {
+    importing = false;
+    $('#folderButton').disabled = $('#upload').disabled = $('#delNb').disabled = busy;
+  }
 };
+async function semanticStatus() {
+  const state = await api('/semantic');
+  $('#semanticState').textContent = state.status;
+  $('#semantic').checked = state.enabled;
+  $('#retry').hidden = !state.status.startsWith('Could not');
+}
+async function changeSearch() {
+  const enabled = $('#semantic').checked;
+  if (enabled && !confirm('Download the optional local search components and model? Existing and new documents will be indexed in the background.')) {
+    $('#semantic').checked = false;
+    return;
+  }
+  await api('/semantic', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({enabled})});
+  await semanticStatus();
+}
+$('#semantic').onchange = $('#retry').onclick = changeSearch;
+semanticStatus();
+setInterval(semanticStatus, 5000);
 $('#sources').onclick = async e => {
   const t = e.target.closest('[data-cite],[data-edit],[data-del],[data-open]'); if (!t) return;
   const d = t.dataset;
   if (d.cite) return openCite([+d.cite]);
   if (d.edit) return openEdit(+d.edit);
-  if (d.del) { if (confirm('Remove this paper from the library?')) { await api('/sources/' + d.del, { method: 'DELETE' }); loadSources(); } return; }
+  if (d.del) { if (confirm('Remove this document from the library?')) { await api('/sources/' + d.del, { method: 'DELETE' }); if (reader?.source_id === +d.del) closeReader(); loadSources(); } return; }
   if (d.open) { const s = sources[d.open]; openSource({ source_id: +d.open, source: s.name, page: 1, snippet: '' }); }
 };
 
@@ -713,7 +1005,7 @@ async function loadCite() {
   try {
     const r = await api(`/cite?ids=${citeIds.join(',')}&style=${$('#citeStyle').value}`);
     $('#citeText').value = r.text;
-    $('#citeWarn').textContent = r.incomplete.length ? '⚠ Incomplete details for: ' + r.incomplete.join(', ') + ' — use ✎ in the sidebar to fix.' : '';
+    $('#citeWarn').textContent = r.incomplete.length ? '⚠ Incomplete details for: ' + r.incomplete.join(', ') + ' — use ✎ in the library to fix.' : '';
   } catch (err) { $('#citeText').value = ''; $('#citeWarn').textContent = err.message; }
 }
 function openCite(ids) { citeIds = ids; $('#citeDlg').showModal(); loadCite(); }
@@ -767,7 +1059,7 @@ const setLeft = closed => { document.body.classList.toggle('left-closed', closed
 $('#collapseLeft').onclick = () => setLeft(true);
 $('#openLeft').onclick = () => setLeft(false);
 if (ls.get('left') === '1' || (ls.get('left') === null && innerWidth < 820)) document.body.classList.add('left-closed');
-$('#clear').onclick = () => { if (confirm('Clear this chat history in this browser?')) { chat = []; saveChat(); renderChat(); } };
+$('#clear').onclick = () => { if (confirm('Clear this chat history in this notebook?')) { chat = []; saveChat(); renderChat(); } };
 
 /* ---------- inbox progress (drop-folder indexing) ---------- */
 let lastDone = null;
@@ -777,7 +1069,7 @@ async function pollInbox() {
     $('#inboxPath').textContent = 'Inbox folder: ' + s.path;
     const parts = [];
     if (s.current || s.queued) parts.push(`📥 Indexing${s.current ? ': ' + s.current : ''} · ${s.queued} left`
-      + (s.papers_per_minute ? ` · ${s.papers_per_minute} papers/min` : ''));
+      + (s.papers_per_minute ? ` · ${s.papers_per_minute} documents/min` : ''));
     if (s.failed.length) parts.push(`⚠ ${s.failed.length} failed (see inbox/_failed)`);
     if (s.duplicates.length) parts.push(`${s.duplicates.length} duplicates skipped`);
     $('#inbox').innerHTML = parts.map(esc).join('<br>');
@@ -786,7 +1078,7 @@ async function pollInbox() {
       if (list.length !== $('#nbSelect').options.length) {
         const cur = $('#nbSelect').value;
         $('#nbSelect').innerHTML = list.map(n => `<option value="${n.id}">${esc(n.name)}</option>`).join('');
-        if (cur) $('#nbSelect').value = cur; else switchNb();
+        if (cur) { $('#nbSelect').value = cur; renderNotebooks(); } else switchNb();
       }
       loadSources();
     }
@@ -899,7 +1191,7 @@ api('/config').then(c => {
   $('#appName').textContent = c.app_name || 'Local Notebook'; document.title = c.app_name || 'Local Notebook';
   if (c.extensions) $('#file').accept = c.extensions.join(',');
   fillModels();
-  if (!c.configured) openSettings(true);
+
 });
 fit();
 loadNotebooks();

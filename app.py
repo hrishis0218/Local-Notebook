@@ -22,7 +22,11 @@ from pathlib import Path
 from urllib.parse import quote
 
 import httpx
-import numpy as np
+import sys
+import subprocess
+from contextlib import closing
+from retrieval import Search, migrate
+from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -92,6 +96,7 @@ def init_db():
         if col not in cols:
             con.execute(f"ALTER TABLE sources ADD COLUMN {col} {ddl}")
     con.commit()
+    migrate(con)
     con.close()
 
 
@@ -114,13 +119,14 @@ _embed_lock = threading.Lock()
 
 
 def embed(texts):
+    import numpy as np
     global _embedder
     with _embed_lock:
         if _embedder is None:
             from fastembed import TextEmbedding
 
             _embedder = TextEmbedding(model_name=EMBED_MODEL, cache_dir=str(DATA / "models"),
-                                      threads=os.cpu_count() or 2)
+                                      threads=min(2, os.cpu_count() or 2))
         vecs = np.array(list(_embedder.embed(texts, batch_size=64)), dtype=np.float32)
     vecs /= np.linalg.norm(vecs, axis=1, keepdims=True) + 1e-9
     return vecs
@@ -322,6 +328,7 @@ _settings_lock = threading.Lock()
 PROVIDERS = {  # litellm prefix, whether a key is needed, default address for local servers, where to get a key
     "anthropic": {"label": "Anthropic (Claude)", "prefix": "anthropic/", "key": True, "base_url": "",
                   "key_url": "https://console.anthropic.com/settings/keys"},
+    "groq": {"label": "Groq (cloud)", "prefix": "groq/", "key": True, "base_url": "", "key_url": "https://console.groq.com/keys"},
     "gemini": {"label": "Google Gemini", "prefix": "gemini/", "key": True, "base_url": "",
                "key_url": "https://aistudio.google.com/apikey"},
     "openai": {"label": "OpenAI", "prefix": "openai/", "key": True, "base_url": "",
@@ -400,10 +407,12 @@ def conn_call(provider, api_key, base_url, model):
 
 def llm(messages, max_tokens=None, model=None, info=None):
     name, kw, _ = info or model_info(model)
-    import litellm
-
-    litellm.drop_params = True
     try:
+        if os.getenv("NOTEBOOK_DESKTOP") == "1":
+            from providers import complete
+            return complete(name, kw, messages, max_tokens or MAX_TOKENS)
+        import litellm
+        litellm.drop_params = True
         r = litellm.completion(model=name, messages=messages, max_tokens=max_tokens or MAX_TOKENS, **kw)
     except Exception as e:  # surface provider errors (bad key, wrong model name...)
         raise HTTPException(502, f"The AI model returned an error: {e}")
@@ -421,6 +430,8 @@ def fetch_models(provider, api_key, base_url):
         url, params = "https://generativelanguage.googleapis.com/v1beta/models", {"key": api_key or "", "pageSize": 1000}
     elif provider == "openai":
         url, hdr = "https://api.openai.com/v1/models", {"Authorization": f"Bearer {api_key or ''}"}
+    elif provider == "groq":
+        url, hdr = "https://api.groq.com/openai/v1/models", {"Authorization": f"Bearer {api_key}"}
     elif provider == "openrouter":
         url = "https://openrouter.ai/api/v1/models"
     elif provider == "ollama":
@@ -593,14 +604,24 @@ def build_name(meta, original):
 
 
 _ingest_lock = threading.Lock()
-_vec_cache = {}  # notebook id -> (generation, chunk info, vector matrix, source id per chunk)
-_generation = 0
+def prepare_embeddings():
+    if os.getenv("NOTEBOOK_DESKTOP") != "1":
+        return
+    target = DATA / "semantic-py312"
+    if not target.is_dir():
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=DATA) as stage:
+            python = Path(sys.executable).with_name("python.exe")
+            command = [str(python), "-m", "pip", "install", "--only-binary=:all:", "--no-compile",
+                       "--target", str(Path(stage) / "packages"), "fastembed>=0.6,<1"]
+            with (DATA / "semantic-install.log").open("w") as log:
+                subprocess.run(command, check=True, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
+            (Path(stage) / "packages").rename(target)
+    if str(target) not in sys.path:
+        sys.path.append(str(target))
 
 
-def bump_generation():
-    """Call after anything that changes chunks or source names, so cached search vectors are reloaded."""
-    global _generation
-    _generation += 1
+search = Search(db, embed, EMBED_MODEL, prepare_embeddings)
 
 
 def unique_name(base, ext):
@@ -638,15 +659,9 @@ def ingest(nid, filename, raw):
     items = [x for x in items if len(x[1].strip()) >= 80] or items  # drop page numbers / stray fragments
     T["extract"] = time.time() - t0
 
-    # Metadata lookup is network-bound and embedding is CPU-bound, so do them at the same time.
     t0 = time.time()
-    with ThreadPoolExecutor(max_workers=1) as ex:
-        fut = ex.submit(get_metadata, filename, pages)
-        t1 = time.time()
-        vecs = embed([c for _, c in items])
-        T["embed"] = time.time() - t1
-        meta, status = fut.result()
-    T["meta+embed"] = time.time() - t0
+    meta, status = get_metadata(filename, pages)
+    T["metadata"] = time.time() - t0
     if meta.get("doi"):
         con = db()
         d = con.execute("SELECT name FROM sources WHERE notebook_id=? AND lower(doi)=lower(?)",
@@ -666,6 +681,11 @@ def ingest(nid, filename, raw):
         con.close()
         name = unique_name(base, ext)
         con = db()
+        if meta.get("doi") and con.execute(
+            "SELECT 1 FROM sources WHERE notebook_id=? AND lower(doi)=lower(?)", (nid, meta["doi"])
+        ).fetchone():
+            con.close()
+            raise Duplicate("Another file with this DOI was just imported")
         cur = con.execute(
             "INSERT INTO sources(notebook_id, name, text, n_chunks, file, meta, meta_status, sha256, doi) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
@@ -677,13 +697,14 @@ def ingest(nid, filename, raw):
             (FILES / name).write_bytes(raw)
         con.executemany(
             "INSERT INTO chunks(source_id, notebook_id, page, text, embedding) VALUES (?,?,?,?,?)",
-            [(sid, nid, pg, c, v.tobytes()) for (pg, c), v in zip(items, vecs)],
+            [(sid, nid, pg, c, b"") for pg, c in items],
         )
         con.commit()
         con.close()
-        bump_generation()
+        if search.enabled:
+            search.wake.set()
     T["store"] = time.time() - t0
-    T["total"] = sum(T[k] for k in ("extract", "meta+embed", "store"))
+    T["total"] = sum(T[k] for k in ("extract", "metadata", "store"))
     print(f"indexed {name}: {len(items)} chunks, " + ", ".join(f"{k} {v:.1f}s" for k, v in T.items()), flush=True)
     return {"id": sid, "name": name, "n_chunks": len(items), "meta_status": status, "seconds": round(T["total"], 2)}
 
@@ -941,10 +962,13 @@ def worker():
 @asynccontextmanager
 async def lifespan(app):
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=search.worker, daemon=True).start()
     yield
 
 
 app = FastAPI(title="Local Notebook", lifespan=lifespan)
+if (BASE / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=BASE / "assets"), name="assets")
 
 
 # ---------------------------------------------------------------- API
@@ -1093,7 +1117,6 @@ def delete_notebook(nid: int):
     con.execute("DELETE FROM notebooks WHERE id=?", (nid,))
     con.commit()
     con.close()
-    bump_generation()
     return {"ok": True}
 
 
@@ -1151,7 +1174,6 @@ def delete_source(sid: int):
     con.execute("DELETE FROM sources WHERE id=?", (sid,))
     con.commit()
     con.close()
-    bump_generation()
     return {"ok": True}
 
 
@@ -1254,40 +1276,58 @@ def edit_meta(sid: int, body: MetaEdit):
                     (name, file, json.dumps(meta), meta.get("doi"), sid))
         con.commit()
         con.close()
-    bump_generation()  # cached search results carry the file name
     return {"id": sid, "name": name}
 
 
-def load_vectors(nid):
-    """All chunk vectors of a notebook as one matrix, kept in memory until the library changes."""
-    cached = _vec_cache.get(nid)
-    if cached and cached[0] == _generation:
-        return cached[1], cached[2], cached[3]
-    gen = _generation  # if the library changes while loading, the cache is simply reloaded next time
-    con = db()
-    rows = con.execute(
-        "SELECT c.source_id, c.page, c.text, c.embedding, s.name FROM chunks c "
-        "JOIN sources s ON s.id=c.source_id WHERE c.notebook_id=?", (nid,)).fetchall()
-    con.close()
-    meta = [{"source_id": r["source_id"], "page": r["page"], "text": r["text"], "name": r["name"]} for r in rows]
-    if rows:
-        mat = np.frombuffer(b"".join(r["embedding"] for r in rows), dtype=np.float32).reshape(len(rows), -1)
-        sids = np.array([r["source_id"] for r in rows])
-    else:
-        mat, sids = np.zeros((0, 1), dtype=np.float32), np.zeros(0, dtype=int)
-    _vec_cache[nid] = (gen, meta, mat, sids)
-    return meta, mat, sids
+@app.get("/api/semantic")
+def semantic_status():
+    return {"enabled": search.enabled, "status": search.status if search.enabled else "Off"}
 
 
-def retrieve(nid, question, source_ids, k):
-    meta, mat, sids = load_vectors(nid)
-    if not meta:
-        return []
-    scores = mat @ embed([question])[0]
-    if source_ids:
-        scores = np.where(np.isin(sids, source_ids), scores, -np.inf)
-    top = [i for i in np.argsort(-scores)[:k] if np.isfinite(scores[i])]
-    return [meta[i] for i in top]
+class SemanticSetting(BaseModel):
+    enabled: bool
+
+
+@app.put("/api/semantic")
+def semantic_setting(body: SemanticSetting):
+    search.configure(body.enabled)
+    return semantic_status()
+
+
+@app.get("/api/notebooks/{nid}/history")
+def history(nid: int):
+    with closing(db()) as con:
+        saved = con.execute("SELECT history FROM conversations WHERE notebook_id=?", (nid,)).fetchone()
+        return json.loads(saved[0]) if saved else None
+
+
+@app.put("/api/notebooks/{nid}/history")
+def save_history(nid: int, body: list[dict]):
+    with closing(db()) as con, con:
+        con.execute("INSERT OR REPLACE INTO conversations VALUES(?,?)", (nid, json.dumps(body[-100:])))
+    return {"saved": True}
+
+
+@app.get("/api/sources/{sid}/preview")
+def preview(sid: int, page: int = 1, phrase: str = ""):
+    with closing(db()) as con:
+        row = con.execute("SELECT file,text FROM sources WHERE id=?", (sid,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Document removed")
+    path = source_path(sid, row["file"])
+    if not path.exists() or pymupdf is None:
+        return {"text": row["text"]}
+    with pymupdf.open(path) as document:
+        if not 1 <= page <= len(document):
+            raise HTTPException(404, "Page outside document")
+        sheet = document[page-1]
+        if phrase.strip():
+            for match in sheet.search_for(phrase[:500])[:100]:
+                sheet.add_highlight_annot(match).update()
+        scale = min(2, 2000/max(sheet.rect.width, sheet.rect.height, 1))
+        image = sheet.get_pixmap(matrix=pymupdf.Matrix(scale, scale))
+        return Response(image.tobytes("png"), media_type="image/png",
+                        headers={"X-Page-Count": str(len(document)), "Cache-Control": "no-store"})
 
 
 class PassageSearch(BaseModel):
@@ -1332,7 +1372,7 @@ SYSTEM_CHAT = (
 
 @app.post("/api/notebooks/{nid}/chat")
 def chat(nid: int, body: ChatReq):
-    hits = retrieve(nid, body.question, body.source_ids, TOP_K)
+    hits = search.retrieve(nid, body.question, body.source_ids, TOP_K)
     if not hits:
         raise HTTPException(400, "This notebook has no sources yet. Upload a document first.")
     context = "\n\n".join(
