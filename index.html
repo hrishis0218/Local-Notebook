@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Local Notebook</title>
 <script>
-  try { document.documentElement.dataset.theme = localStorage.getItem('theme') ||
+  try { const saved = localStorage.getItem('theme'); document.documentElement.dataset.theme = ['light','dark'].includes(saved) ? saved :
     (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch { document.documentElement.dataset.theme = 'light'; }
 </script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
@@ -243,6 +243,22 @@
   @media(max-width:1100px){body.viewer-open #viewer {width:var(--reading,41vw)} .src .acts {max-width:30px;} }
   @media(max-width:820px){body.viewer-open #viewer {width:auto;} }
   [hidden] {display:none!important;}
+  :root {--readingScale:1}
+  #thread .body {font-size:calc(16.5px * var(--readingScale))}
+  #thread .u,#q,#vBody,#matches .result,.src .nm,#matches .result strong,#typeSample {
+    font-size:calc(15px * var(--readingScale));overflow-wrap:anywhere}
+  .choiceBar {display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 16px}
+  .choiceBar button {border:0;background:transparent;padding:7px 12px;border-radius:8px;color:var(--muted)}
+  .choiceBar [aria-pressed=true] {color:var(--accent);background:var(--soft);font-weight:600}
+  #searchModes {margin:4px 16px}
+  #setDlg h3 {margin:0}
+  #setDlg header {display:flex;align-items:center;justify-content:space-between}
+  #setDlg section {line-height:1.55}
+  #typeSample {font-family:var(--serif);padding:16px;border:1px solid var(--line);border-radius:10px;margin:18px 0}
+  #appearance label {margin-top:14px;display:block}
+  .figureLinks {display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+  .figureLink {border:1px solid var(--line);background:var(--soft);color:var(--accent);border-radius:8px;padding:6px 10px}
+  #matches .result small {color:var(--accent)}
 </style>
 </head>
 <body>
@@ -282,7 +298,7 @@
       <button class="ghost" id="chatTab" aria-pressed="false">Chat</button>
       <span class="spacer"></span>
       <button class="ghost" id="clear" title="Clear this chat (this notebook)">Clear chat</button>
-      <button class="icon-btn" id="openSettings" title="AI model &amp; API key" data-icon="gear"></button>
+      <button class="icon-btn" id="openSettings" title="Settings" aria-label="Settings" data-icon="gear"></button>
       <button class="icon-btn" id="theme" title="Light / dark"></button>
     </div>
     <span id="title"></span>      <div class="sec" id="srcSec">
@@ -292,6 +308,7 @@
           <div class="srcbar"><span id="selInfo" class="muted"></span><span><a id="tickShown">Select shown</a> · <a id="untick">Clear</a></span></div>
           <div id="sources"></div>
           <div id="passages" hidden>
+            <div class="choiceBar" id="searchModes"><button id="textMode" aria-pressed="true">Text</button><button id="figureMode" aria-pressed="false">PDF figures</button></div>
             <form id="phraseForm">
               <input id="phrase" aria-label="Exact phrase" placeholder="Find an exact phrase…" required>
               <button class="btn primary">Search</button>
@@ -331,7 +348,13 @@
 </div>
 
 <dialog id="setDlg" class="wide">
-  <h3>AI model &amp; API key</h3>
+  <header><h3>Settings</h3><button class="ghost" id="closePrefs" aria-label="Close settings">✕</button></header>
+  <div class="choiceBar" id="prefTabs">
+    <button data-panel="modelsPanel" aria-pressed="true">AI models</button>
+    <button data-panel="appearance" aria-pressed="false">Appearance</button>
+    <button data-panel="about" aria-pressed="false">About</button>
+  </div>
+  <section id="modelsPanel">
   <div class="callout" id="setIntro">Choose which AI answers your questions. Cloud providers need an API key; a model running on your own computer (Ollama, LM Studio) needs none.
     Your keys are stored only on this computer, in <code>data/settings.json</code>.</div>
   <div id="conns"></div>
@@ -339,6 +362,25 @@
   <div id="envNote" class="muted" style="margin-top:8px"></div>
   <div id="setMsg" style="margin-top:8px;font-size:13.5px"></div>
   <div class="actions"><button id="setSave" class="btn primary">Save</button><button id="setCancel" class="btn">Cancel</button></div>
+  </section>
+  <section id="appearance" hidden>
+    <label for="themeChoice">Theme</label>
+    <select id="themeChoice"><option value="system">Follow system</option><option value="light">Light</option><option value="dark">Dark</option></select>
+    <label for="textSize">Reading text size</label>
+    <select id="textSize"><option value="85">85%</option><option value="100">100% · Default</option><option value="115">115%</option><option value="130">130%</option><option value="150">150%</option></select>
+    <div id="typeSample">A clear view of your notes, from the first question to the final draft.</div>
+    <p class="muted">Applies to chat, document titles, search results and text previews. Use + and − in the PDF viewer to zoom a page.</p>
+    <div id="appearanceMsg" role="status"></div>
+    <div class="actions"><button id="resetLook" class="btn">Restore defaults</button><button id="saveLook" class="btn primary">Save appearance</button></div>
+  </section>
+  <section id="about" hidden>
+    <h3>Local Notebook <small class="muted" id="version"></small></h3>
+    <p>Organise documents, find matching passages and open the original pages beside your notes. Search and PDF figure lookup work without a model.</p>
+    <p><b>Chat and writing require an AI model.</b> Use your own API key for cloud services or connect a local model through Ollama or LM Studio without a cloud key.</p>
+    <p>Files and chat history stay on this computer. Cloud requests send document extracts to your provider. PDF identification may contact Crossref and send opening excerpts to a configured model.</p>
+    <p>Figure search uses caption text. Check the original graph before drawing conclusions.</p>
+    <p class="muted">Created by Hrishikesh Kamble · MIT licence</p>
+  </section>
 </dialog>
 <dialog id="report"><h3 id="reportTitle"></h3><div id="reportList"></div><form method="dialog"><button class="btn">Close</button></form></dialog>
 <dialog id="writeDlg">
@@ -515,6 +557,20 @@ function drawBot(m) {
   }
   row.append(acts);
   if (cites.length) {
+    const links = document.createElement('div'), seen = new Set();
+    links.className = 'figureLinks';
+    for (const c of cites) for (const label of c.figures || []) {
+      const key = [c.source_id,c.page,label].join('/');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const button = document.createElement('button');
+      button.className = 'figureLink';
+      button.textContent = label + ' · p. ' + c.page + ' [' + c.n + '] ↗';
+      button.title = 'Open original PDF · ' + c.source;
+      button.onclick = () => openSource({...c, phrase:label});
+      links.append(button);
+    }
+    if (links.childElementCount) row.append(links);
     const det = document.createElement('details'); det.className = 'srcs';
     det.innerHTML = `<summary>${cites.length} passages used</summary>`;
     for (const c of cites) {
@@ -642,7 +698,22 @@ function fillModels() {
 }
 $('#openSettings').onclick = () => openSettings(false);
 
-let searchVersion = 0;
+let searchVersion = 0, figureMode = false;
+function setSearchKind(figures) {
+  figureMode = figures;
+  searchVersion++;
+  $('#matches').replaceChildren();
+  $('#phraseStatus').textContent = figures ? 'Search indexed captions or leave blank to browse. Some mentions may also match.' : '';
+  $('#figureMode').setAttribute('aria-pressed', String(figures));
+  $('#textMode').setAttribute('aria-pressed', String(!figures));
+  $('#phrase').placeholder = figures ? 'Figure number or caption words…' : 'Find an exact phrase…';
+  $('#phrase').setAttribute('aria-label', $('#phrase').placeholder);
+  $('#phrase').required = !figures;
+  $('#phrase').focus();
+  if (figures || $('#phrase').value.trim()) $('#phraseForm').requestSubmit();
+}
+$('#textMode').onclick = () => setSearchKind(false);
+$('#figureMode').onclick = () => setSearchKind(true);
 const passages = $('#passages');
 function searchMode(active) {
   searchVersion++;
@@ -663,9 +734,12 @@ $('#phraseForm').onsubmit = async event => {
   status.textContent = 'Searching…';
   try {
     const phrase = $('#phrase').value.trim();
-    const data = await post('/notebooks/' + nb + '/passages', {phrase, source_ids: selected()});
+    const data = await post('/notebooks/' + nb + (figureMode ? '/figures' : '/passages'), {phrase, source_ids: selected()});
     if (version !== searchVersion) return;
-    status.textContent = data.more ? 'Showing the first 50 passages.' : data.hits.length + (data.hits.length === 1 ? ' matching passage' : ' matching passages');
+    if (figureMode) status.textContent = data.hits.length ?
+      (data.more ? 'First 50' : data.hits.length) + ' possible captions · Open a result to check the original PDF.' :
+      'No matching captions. Try fewer words or use Text for unlabelled figures and references.';
+    else status.textContent = data.more ? 'Showing the first 50 passages.' : data.hits.length + (data.hits.length === 1 ? ' matching passage' : ' matching passages');
     for (const hit of data.hits) {
       const button = document.createElement('button');
       button.className = 'result';
@@ -674,17 +748,22 @@ $('#phraseForm').onsubmit = async event => {
       button.onclick = () => {
         document.querySelectorAll('#matches .active').forEach(item => item.classList.remove('active'));
         button.classList.add('active');
-        openSource({...hit, phrase});
+        openSource({...hit, phrase:hit.phrase || phrase});
       };
       const excerpt = document.createElement('p');
       const at = hit.snippet.toLowerCase().indexOf(phrase.toLowerCase());
-      if (at < 0) excerpt.textContent = hit.snippet;
+      if (!phrase || at < 0) excerpt.textContent = hit.snippet;
       else {
         const match = document.createElement('mark');
         match.textContent = hit.snippet.slice(at, at + phrase.length);
         excerpt.append(hit.snippet.slice(Math.max(0,at-100), at), match, hit.snippet.slice(at+phrase.length, at+phrase.length+200));
       }
       button.append(excerpt);
+      if (figureMode) {
+        const link = document.createElement('small');
+        link.textContent = 'View original · ' + hit.phrase + ' ↗';
+        button.append(link);
+      }
       $('#matches').append(button);
     }
   } catch (error) {
@@ -731,6 +810,10 @@ async function openSource(hit) {
     image.src = imageURL;
     image.alt = hit.source + ' page ' + hit.page;
     image.style.width = zoom + '%';
+    const y = Number(response.headers.get('X-Match-Y'));
+    image.onload = () => {
+      if (request === previewVersion && y > 0) box.scrollTop = Math.max(0, y * image.height - box.clientHeight * 0.72);
+    };
     box.replaceChildren(image);
     box.scrollTop = 0;
     $('#pageTools').hidden = false;
@@ -1050,11 +1133,48 @@ $('#eCancel').onclick = () => $('#editDlg').close();
 
 /* ---------- chrome: theme, panes, clear ---------- */
 function paintTheme() { $('#theme').classList.add('ico'); $('#theme').innerHTML = ICON[document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon']; }
-$('#theme').onclick = () => {
-  const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  document.documentElement.dataset.theme = t; ls.set('theme', t); paintTheme();
+const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+let appearance = {theme: ls.get('theme') || 'system', size:100};
+function displayLook(look) {
+  document.documentElement.dataset.theme = look.theme === 'system' ? (systemTheme.matches ? 'dark' : 'light') : look.theme;
+  document.documentElement.style.setProperty('--readingScale', look.size / 100);
+  paintTheme();
+  fit();
+}
+function chooseLook(look) {
+  $('#themeChoice').value = look.theme;
+  $('#textSize').value = look.size;
+  displayLook(look);
+}
+const chosenLook = () => ({theme:$('#themeChoice').value, size:Number($('#textSize').value)});
+function showPanel(id) {
+  for (const tab of document.querySelectorAll('#prefTabs button')) {
+    const active = tab.dataset.panel === id;
+    tab.setAttribute('aria-pressed', String(active));
+    document.getElementById(tab.dataset.panel).hidden = !active;
+  }
+  displayLook(id === 'appearance' ? chosenLook() : appearance);
+}
+for (const tab of document.querySelectorAll('#prefTabs button')) tab.onclick = () => showPanel(tab.dataset.panel);
+$('#closePrefs').onclick = () => $('#setDlg').close();
+$('#setDlg').addEventListener('close', () => displayLook(appearance));
+$('#themeChoice').onchange = $('#textSize').onchange = () => displayLook(chosenLook());
+$('#resetLook').onclick = () => chooseLook({theme:'system',size:100});
+async function saveLook(look) {
+  appearance = await post('/appearance',look);
+  ls.set('theme',appearance.theme);
+  displayLook(appearance);
+}
+$('#saveLook').onclick = async () => {
+  try { await saveLook(chosenLook()); $('#setDlg').close(); }
+  catch (e) { $('#appearanceMsg').textContent = e.message; }
 };
-paintTheme();
+$('#theme').onclick = async () => {
+  const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  try { await saveLook({...appearance, theme}); } catch (e) { alert(e.message); }
+};
+systemTheme.addEventListener('change', () => displayLook($('#setDlg').open && !$('#appearance').hidden ? chosenLook() : appearance));
+displayLook(appearance);
 const setLeft = closed => { document.body.classList.toggle('left-closed', closed); ls.set('left', closed ? '1' : '0'); };
 $('#collapseLeft').onclick = () => setLeft(true);
 $('#openLeft').onclick = () => setLeft(false);
@@ -1120,6 +1240,9 @@ function renderConns() {
   $('#conns').innerHTML = conns.map(connHtml).join('') || '<div class="muted">No provider yet.</div>';
 }
 async function openSettings(first) {
+  chooseLook(appearance);
+  showPanel('modelsPanel');
+  $('#appearanceMsg').textContent = '';
   $('#setMsg').textContent = '';
   $('#setIntro').innerHTML = first
     ? '<b>Welcome!</b> To get started, connect an AI model. Pick a provider, paste your API key, load the models and tick the ones you want. Your key stays on this computer (<code>data/settings.json</code>). No key? Use Ollama or LM Studio to run a model locally.'
@@ -1187,6 +1310,9 @@ $('#setSave').onclick = async () => {
 
 /* ---------- start ---------- */
 api('/config').then(c => {
+  if (c.appearance) appearance = c.appearance;
+  displayLook(appearance);
+  $('#version').textContent = 'v' + c.version;
   cfg.models = c.models || []; cfg.providers = c.providers || {};
   $('#appName').textContent = c.app_name || 'Local Notebook'; document.title = c.app_name || 'Local Notebook';
   if (c.extensions) $('#file').accept = c.extensions.join(',');

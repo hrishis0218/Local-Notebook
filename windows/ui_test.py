@@ -1,0 +1,50 @@
+"""Test the installed service from Edge with synthetic data, no API credentials."""
+from playwright.sync_api import sync_playwright, expect
+import pymupdf
+
+with pymupdf.open() as pdf:
+    page = pdf.new_page()
+    page.insert_text((60, 120), "See Fig. 2 for details. " * 4)
+    page = pdf.new_page()
+    page.draw_line((80, 320), (330, 215), color=(0, 0.4, 0.4), width=3)
+    page.insert_text((60, 360), "Fig. 2. Raman spectrum of the sample after annealing.")
+    page.insert_text((60, 400), "This is a test document with a chart and some additional text for indexing.")
+    sample = pdf.tobytes()
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(channel="msedge")
+    ui = browser.new_page()
+    ui.set_default_timeout(10000)
+    errors = []
+    ui.on("pageerror", lambda e: errors.append(str(e)))
+    root = "http://127.0.0.1:18761"
+    api = ui.request
+    nid = api.post(root + "/api/notebooks", data={"name":"Figure sample"}).json()["id"]
+    path = root + f"/api/notebooks/{nid}"
+    assert api.post(path + "/sources", multipart={"file":{"name":"spectra.pdf","mimeType":"application/pdf","buffer":sample}}).ok
+    results = api.post(path + "/figures", data={"phrase":"raman"}).json()["hits"]
+    assert len(results) == 1 and results[0]["page"] == 2, results
+    assert not api.post(path + "/figures", data={"phrase":"", "source_ids":[-1]}).json()["hits"]
+    ui.goto(root)
+    ui.locator("#notebooks button").filter(has_text="Figure sample").first.click()
+    ui.click("#openSettings")
+    ui.click('[data-panel="about"]')
+    expect(ui.locator("#about")).to_contain_text("API key")
+    ui.click('[data-panel="appearance"]')
+    ui.select_option("#themeChoice","dark")
+    ui.select_option("#textSize","130")
+    ui.click("#saveLook")
+    expect(ui.locator("#setDlg")).to_be_hidden()
+    ui.reload()
+    expect(ui.locator("html")).to_have_attribute("data-theme","dark")
+    ui.wait_for_function("document.documentElement.style.getPropertyValue('--readingScale') === '1.3'")
+    ui.locator("#notebooks button").filter(has_text="Figure sample").first.click()
+    ui.click("#findPassage")
+    ui.click("#figureMode")
+    ui.fill("#phrase","Raman")
+    ui.press("#phrase","Enter")
+    ui.locator("#matches .result").first.click()
+    expect(ui.locator("#pageNumber")).to_have_text("2 / 2")
+    ui.wait_for_function("document.querySelector('#vBody img')?.naturalWidth > 0")
+    assert not errors, errors
+    browser.close()

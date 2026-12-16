@@ -31,6 +31,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
+from typing import Literal
 
 load_dotenv()
 
@@ -1015,10 +1016,26 @@ def index():
     return FileResponse(BASE / "index.html")
 
 
+class Appearance(BaseModel):
+    theme: Literal["system", "light", "dark"] = "system"
+    size: Literal[85, 100, 115, 130, 150] = 100
+
+
+@app.post("/api/appearance")
+def set_appearance(body: Appearance):
+    value = {"theme": body.theme, "size": body.size}
+    with closing(db()) as con, con:
+        con.execute("INSERT OR REPLACE INTO preferences VALUES('appearance', ?)", (json.dumps(value),))
+    return value
+
+
 @app.get("/api/config")
 def config():
     models = all_models()
-    return {"models": models, "configured": bool(models), "embed_model": EMBED_MODEL, "app_name": APP_NAME,
+    with closing(db()) as con:
+        row = con.execute("SELECT value FROM preferences WHERE name='appearance'").fetchone()
+    return {"appearance": json.loads(row[0]) if row else None, "version": "0.3.0",
+            "models": models, "configured": bool(models), "embed_model": EMBED_MODEL, "app_name": APP_NAME,
             "providers": {k: {"label": v["label"], "key": v["key"], "base_url": v["base_url"], "key_url": v["key_url"]}
                           for k, v in PROVIDERS.items()},
             "extensions": sorted(EXTS)}
@@ -1321,18 +1338,65 @@ def preview(sid: int, page: int = 1, phrase: str = ""):
         if not 1 <= page <= len(document):
             raise HTTPException(404, "Page outside document")
         sheet = document[page-1]
+        headers = {"X-Page-Count": str(len(document)), "Cache-Control": "no-store"}
         if phrase.strip():
-            for match in sheet.search_for(phrase[:500])[:100]:
+            matches = sheet.search_for(phrase[:500])[:100]
+            if matches:
+                box = matches[0] * sheet.rotation_matrix
+                headers["X-Match-Y"] = str(box.y0 / max(sheet.rect.height, 1))
+            for match in matches:
                 sheet.add_highlight_annot(match).update()
         scale = min(2, 2000/max(sheet.rect.width, sheet.rect.height, 1))
         image = sheet.get_pixmap(matrix=pymupdf.Matrix(scale, scale))
         return Response(image.tobytes("png"), media_type="image/png",
-                        headers={"X-Page-Count": str(len(document)), "Cache-Control": "no-store"})
+                        headers=headers)
 
 
 class PassageSearch(BaseModel):
     phrase: str
     source_ids: list[int] | None = None
+
+
+# Match caption-like lines, not every reference to a figure in body text.
+FIGURE = re.compile(r"^[ \t]*(fig(?:ure)?\.?[ \t]*S?\d+(?:[.-]\d+)*[a-z]?)(?=[\s.:,()–—-]|$)", re.I | re.M)
+
+
+def captions(text):
+    matches = list(FIGURE.finditer(text))
+    for i, match in enumerate(matches):
+        end = matches[i+1].start() if i+1 < len(matches) else len(text)
+        caption = text[match.start():end].split("\n\n", 1)[0].strip()
+        tail = text[match.end():end].lstrip()
+        if re.match(r"(shows?|illustrates?|presents?|depicts?|is|was|we|can)\b", tail, re.I):
+            continue
+        yield match[1], " ".join(caption.split())[:450]
+
+
+@app.post("/api/notebooks/{nid}/figures")
+def find_figures(nid: int, body: PassageSearch):
+    params = [nid]
+    selection = ""
+    if body.source_ids:
+        selection = " AND c.source_id IN (SELECT value FROM json_each(?))"
+        params.append(json.dumps(body.source_ids))
+    query = " ".join(body.phrase.casefold().split())
+    hits, seen = [], set()
+    with closing(db()) as con:
+        rows = con.execute(
+            "SELECT c.source_id, s.name, c.page, c.text FROM chunks c JOIN sources s ON s.id=c.source_id "
+            "WHERE c.notebook_id=? AND c.page IS NOT NULL AND lower(coalesce(s.file,s.name)) LIKE '%.pdf' "
+            "AND c.text LIKE '%fig%'" + selection + " ORDER BY c.id", params)
+        for row in rows:
+            for label, snippet in captions(row["text"]):
+                key = (row["source_id"], row["page"], label.casefold())
+                if key in seen or query not in snippet.casefold():
+                    continue
+                seen.add(key)
+                hits.append({"source_id":row["source_id"], "source":row["name"], "page":row["page"],
+                             "phrase":label, "snippet":snippet})
+                if len(hits) > 50:
+                    return {"hits":hits[:50], "more":True}
+    return {"hits":hits, "more":False}
 
 
 @app.post("/api/notebooks/{nid}/passages")
@@ -1361,6 +1425,7 @@ def find_passages(nid: int, body: PassageSearch):
 
 SYSTEM_CHAT = (
     "You are a research assistant. Answer ONLY from the numbered source excerpts provided. "
+    "You receive text only. For figures cite the caption and figure number when present. Never infer unseen visual details. "
     "Cite the excerpts you use inline like [1] or [2][3]. If the sources do not contain the answer, "
     "say so plainly and name what is missing instead of guessing. Never use outside knowledge, and quote the sources "
     "closely instead of paraphrasing loosely when precision matters. "
@@ -1384,7 +1449,8 @@ def chat(nid: int, body: ChatReq):
     messages.append({"role": "user", "content": f"Sources:\n{context}\n\nQuestion: {body.question}"})
     answer = llm(messages, model=body.model)
     cites = [
-        {"n": i + 1, "source_id": h["source_id"], "source": h["name"], "page": h["page"], "snippet": h["text"][:300]}
+        {"n": i + 1, "source_id": h["source_id"], "source": h["name"], "page": h["page"],
+         "snippet": h["text"][:300], "figures": [label for label, _ in captions(h["text"])] if h["name"].lower().endswith(".pdf") else []}
         for i, h in enumerate(hits)
     ]
     return {"answer": answer, "citations": cites}

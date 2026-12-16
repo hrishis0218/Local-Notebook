@@ -2,14 +2,24 @@
 Unicode true
 !include "x64.nsh"
 Name "Local Notebook Preview"
-OutFile "../Local-Notebook-0.2.1-Preview-x64.exe"
+OutFile "../Local-Notebook-0.3.0-Preview-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\Local Notebook Preview"
 RequestExecutionLevel user
 Icon "../bundle/book.ico"
 SetCompressor /SOLID lzma
-Page instfiles
+!include "MUI2.nsh"
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\runtime\pythonw.exe"
+!define MUI_FINISHPAGE_RUN_PARAMETERS '"$INSTDIR\launch.py"'
+!define MUI_FINISHPAGE_RUN_TEXT "Launch Local Notebook"
+!insertmacro MUI_PAGE_FINISH
 UninstPage uninstConfirm
-UninstPage instfiles
+Uninst!include "MUI2.nsh"
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\runtime\pythonw.exe"
+!define MUI_FINISHPAGE_RUN_PARAMETERS '"$INSTDIR\launch.py"'
+!define MUI_FINISHPAGE_RUN_TEXT "Launch Local Notebook"
+!insertmacro MUI_PAGE_FINISH
 !define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\LocalNotebookPreview"
 !define EdgeKey "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
@@ -36,7 +46,7 @@ Section
   CreateShortcut "$SMPROGRAMS\Local Notebook Preview.lnk" "$INSTDIR\runtime\pythonw.exe" '"$INSTDIR\launch.py"' "$INSTDIR\book.ico"
   CreateShortcut "$DESKTOP\Local Notebook Preview.lnk" "$INSTDIR\runtime\pythonw.exe" '"$INSTDIR\launch.py"' "$INSTDIR\book.ico"
   WriteRegStr HKCU "${UninstallKey}" "DisplayName" "Local Notebook Preview"
-  WriteRegStr HKCU "${UninstallKey}" "DisplayVersion" "0.2.1"
+  WriteRegStr HKCU "${UninstallKey}" "DisplayVersion" "0.3.0"
   WriteRegStr HKCU "${UninstallKey}" "DisplayIcon" "$INSTDIR\book.ico"
   WriteRegStr HKCU "${UninstallKey}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
