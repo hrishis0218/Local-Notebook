@@ -1386,6 +1386,8 @@ def preview(sid: int, page: int = 1, phrase: str = ""):
 
 
 def fold(text):
+    if text.isascii():
+        return text.lower()
     return "".join(c for c in unicodedata.normalize("NFD", text.casefold()) if not unicodedata.combining(c))
 
 
@@ -1455,7 +1457,20 @@ def find_passages(nid: int, body: PassageSearch):
             "WHERE c.notebook_id=? AND instr(casefold(c.text), ?) > 0"
             + selection + " ORDER BY s.name, c.page, c.id LIMIT 51", params
         ).fetchall()
-        return {"hits": [dict(row) for row in rows[:50]], "more": len(rows) > 50}
+        hits = []
+        for row in rows[:50]:
+            hit = dict(row)
+            # Map accent-insensitive matches back to the original PDF spelling.
+            offsets = [i for i, char in enumerate(hit["snippet"]) for _ in fold(char)]
+            start = fold(hit["snippet"]).find(phrase)
+            if start >= 0 and start + len(phrase) <= len(offsets):
+                left = offsets[start]
+                right = offsets[start + len(phrase) - 1] + 1
+                while right < len(hit["snippet"]) and unicodedata.combining(hit["snippet"][right]):
+                    right += 1
+                hit["phrase"] = hit["snippet"][left:right]
+            hits.append(hit)
+        return {"hits": hits, "more": len(rows) > 50}
     finally:
         con.close()
 
@@ -1549,14 +1564,20 @@ def writing_plan(nid: int, body: GenReq, estimate=False):
         if calls > 1 and not body.confirmed:
             raise HTTPException(409, f"Confirm {calls} model calls before starting.")
         rows = con.execute("SELECT name,text FROM sources WHERE " + scope + " ORDER BY id", args)
-        text = "".join(f"=== {row['name']} ===\n{row['text']}\n\n" for row in rows)
-    # Keep the source name on each continuation, including mid-document splits.
+        # Derive boundaries from database rows, never from delimiters inside a document.
+        pieces, starts = [], {}
+        pos = 0
+        for row in rows:
+            title = f"=== {row['name']} ==="
+            piece = f"{title}\n{row['text']}\n\n"
+            pieces.append(piece)
+            for offset in range((pos // step + 1) * step, pos + len(piece), step):
+                starts[offset] = title + " (continued)\n"
+            pos += len(piece)
+        text = "".join(pieces)
     blocks = []
     if calls > 1:
-        for i in range(0, len(text), step):
-            start = text.rfind("=== ", 0, i)
-            title = text[start:text.find("\n", start)] if start >= 0 else ""
-            blocks.append((title + " (continued)\n" if title else "") + text[i:i+step])
+        blocks = [starts.get(i, "") + text[i:i+step] for i in range(0, len(text), step)]
     return info, task + CITE_FILES, limit, text, blocks
 
 

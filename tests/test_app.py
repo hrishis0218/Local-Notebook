@@ -32,7 +32,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
             r = await self.client.post(self.path+"/sources",files={"file":("test.txt",b"example")},headers=headers)
             self.assertEqual(r.status_code,403)
         r = await self.client.post(self.path+"/passages",json={"phrase":"CAFE"},headers={"Origin":"http://127.0.0.1:8000"})
-        self.assertIn("café",r.json()["hits"][0]["snippet"])
+        self.assertEqual("café",r.json()["hits"][0]["phrase"])
 
     async def test_history(self):
         url = self.path+"/history"
@@ -58,6 +58,15 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                 app.llm([],info=INFO)
             model.completion.return_value={"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}
             self.assertIn("cut short",app.llm([],info=INFO))
+
+    async def test_protocols(self):
+        cases = [
+            ("anthropic", {"delta":{"text":"sample"}}),
+            ("ollama", {"message":{"content":"sample"}}),
+            ("openai", {"choices":[{"delta":{"content":"sample"}}]}),
+        ]
+        for provider, event in cases:
+            self.assertEqual(providers.delta(event,provider)[0],"sample")
 
     async def test_stream(self):
         async def chunks(*args):

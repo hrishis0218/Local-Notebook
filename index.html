@@ -828,12 +828,13 @@ $('#phraseForm').onsubmit = async event => {
       };
       const excerpt = document.createElement('p');
       const fold = value => value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
-      const at = fold(hit.snippet).indexOf(fold(phrase));
+      const needle = figureMode ? phrase : hit.phrase || phrase;
+      const at = figureMode ? fold(hit.snippet).indexOf(fold(needle)) : hit.snippet.indexOf(needle);
       if (!phrase || at < 0) excerpt.textContent = hit.snippet;
       else {
         const match = document.createElement('mark');
-        match.textContent = hit.snippet.slice(at, at + phrase.length);
-        excerpt.append(hit.snippet.slice(Math.max(0,at-100), at), match, hit.snippet.slice(at+phrase.length, at+phrase.length+200));
+        match.textContent = hit.snippet.slice(at, at + needle.length);
+        excerpt.append(hit.snippet.slice(Math.max(0,at-100), at), match, hit.snippet.slice(at+needle.length, at+needle.length+200));
       }
       button.append(excerpt);
       if (figureMode) {
