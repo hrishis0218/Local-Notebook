@@ -93,18 +93,22 @@ class Search:
                 hits = con.execute(fields + 'JOIN passages ON passages.rowid=c.id WHERE passages MATCH ? AND '
                                    + scope + ' ORDER BY rank LIMIT ?', (query, *args, k)).fetchall()
             if self.enabled and self.status == 'Ready':
-                import numpy as np
-                vector = self.embed([question])[0]
-                rows = con.execute('SELECT c.id,c.embedding FROM chunks c WHERE ' + scope +
-                                   ' AND length(c.embedding)=?', (*args, vector.nbytes))
-                scores = ((float(np.frombuffer(r[1], dtype=np.float32) @ vector), r[0]) for r in rows)
-                best = heapq.nlargest(k, scores)
-                if best:
-                    ranked = {r['id']: 1/(60+i) for i, r in enumerate(hits)}
-                    for i, (_, key) in enumerate(best):
-                        ranked[key] = ranked.get(key, 0) + 1/(60+i)
-                    keys = sorted(ranked, key=ranked.get, reverse=True)[:k]
-                    hits = [con.execute(fields + 'WHERE c.id=? AND ' + scope, (key, *args)).fetchone() for key in keys]
+                try:
+                    import numpy as np
+                    vector = self.embed([question])[0]
+                    rows = con.execute('SELECT c.id,c.embedding FROM chunks c WHERE ' + scope +
+                                       ' AND length(c.embedding)=?', (*args, vector.nbytes))
+                    scores = ((float(np.frombuffer(r[1], dtype=np.float32) @ vector), r[0]) for r in rows)
+                    best = heapq.nlargest(k, scores)
+                    if best:
+                        ranked = {r['id']: 1/(60+i) for i, r in enumerate(hits)}
+                        for i, (_, key) in enumerate(best):
+                            ranked[key] = ranked.get(key, 0) + 1/(60+i)
+                        keys = sorted(ranked, key=ranked.get, reverse=True)[:k]
+                        hits = [con.execute(fields + 'WHERE c.id=? AND ' + scope, (key, *args)).fetchone() for key in keys]
+                except Exception:
+                    # Optional vector model may be unavailable even after a successful index.
+                    self.status = 'Could not run semantic search. Using keywords. Retry when online.'
             if not hits:
                 hits = con.execute(fields + 'WHERE ' + scope + ' ORDER BY c.page,c.id LIMIT ?', (*args, k)).fetchall()
             return [dict(row) for row in hits if row]

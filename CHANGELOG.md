@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 • Development preview
+
+- Added streaming chat, Stop, a searchable document picker and writing progress with call estimates and limits.
+- Fall back to keyword retrieval when embeddings fail. Match accented text in passage searches.
+- Handle empty and truncated source replies. Clear stored conversations and handle deleted notebooks.
+- Limit HTTP access to local hosts and reject foreign browser requests. Pin browser libraries and check Windows Python versions.
+
 ## 0.3.0 • Preview
 
 - Launch the app from the final Windows setup screen.

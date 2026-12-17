@@ -4,6 +4,8 @@ cd /d "%~dp0"
 
 where python >nul 2>nul
 if errorlevel 1 goto nopython
+python -c "import sys; sys.exit(sys.version_info < (3, 10))"
+if errorlevel 1 goto nopython
 
 if not exist ".venv\Scripts\activate.bat" (
   echo First run: creating a private Python environment...
@@ -12,6 +14,8 @@ if not exist ".venv\Scripts\activate.bat" (
 )
 call ".venv\Scripts\activate.bat"
 
+python -c "import sys; sys.exit(sys.version_info < (3, 10))"
+if errorlevel 1 goto nopython
 if exist ".venv\.installed" goto quickcheck
 echo Installing dependencies - this takes a few minutes the first time...
 python -m pip install --upgrade pip >nul
