@@ -46,6 +46,9 @@ Remember a phrase but can't remember the file? Search a whole folder, open the m
 
 ## In development · 0.4
 
+- **OpenRouter** defaults to **Free models only** for new connections. Enable this option on existing connections to remove paid selections. **Check daily quota** reads the provider counter without submitting a prompt.
+- **Settings → AI models → Import and backup models** lets you opt into AI metadata extraction and choose an optional backup from saved models. A backup can receive the same document excerpts on rate limits or outages. OpenRouter free models share the daily quota. Leave both options off to avoid automatic requests to additional models.
+
 - In Chat, choose **All documents** to select a smaller set by title, year or author. The Library still manages files.
 - Replies arrive gradually. Choose **Stop** to interrupt a request. Completed notes and partial replies remain marked as incomplete. Cloud services may charge for work already started.
 - Writing jobs show an estimate before multiple calls. The limit is 12 planned calls, with up to two retries per call for temporary provider failures before any text arrives. Choose fewer documents if prompted.
@@ -81,7 +84,7 @@ A matching hash checks that the file matches the release. It does not establish 
 Files, extracted text, chat history and optional embeddings are stored locally. API keys are saved in `data/settings.json`. Keep that file private.
 
 > [!IMPORTANT]
-> PDF identification can contact Crossref and send opening excerpts to a configured model during import. If your documents are confidential, review your provider settings **before** adding a folder. Check important AI claims against the cited pages.
+> PDF identification can contact Crossref. In the 0.4 preview, AI metadata extraction is off by default. Earlier versions may send opening excerpts to a configured model. If your documents are confidential, review your provider settings **before** adding a folder. Check important AI claims against the cited pages.
 
 <details>
 <summary><strong>Library location, backups and semantic search</strong></summary>

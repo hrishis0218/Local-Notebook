@@ -371,6 +371,12 @@
   <section id="modelsPanel">
   <div class="callout" id="setIntro">Choose which AI answers your questions. Cloud providers need an API key; a model running on your own computer (Ollama, LM Studio) needs none.
     Your keys are stored only on this computer, in <code>data/settings.json</code>.</div>
+  <details><summary>Import and backup models</summary>
+    <p>Save a connection first. PDF imports use DOI lookup via Crossref. Choosing an import model also sends opening excerpts when lookup fails and can use quota.</p>
+    <label>AI for PDF metadata<select id="importModel"></select></label>
+    <label>Backup for chat and writing<select id="backupModel"></select></label>
+    <p>On rate limits or outages, the selected backup can receive the same prompt and document excerpts. OpenRouter free models share the account quota.</p>
+  </details>
   <div id="conns"></div>
   <button id="addConn" class="btn sm">+ Add another provider</button>
   <div id="envNote" class="muted" style="margin-top:8px"></div>
@@ -391,7 +397,7 @@
     <h3>Local Notebook <small class="muted" id="version"></small></h3>
     <p>Organise documents, find matching passages and open the original pages beside your notes. Search and PDF figure lookup work without a model.</p>
     <p><b>Chat and writing require an AI model.</b> Use your own API key for cloud services or connect a local model through Ollama or LM Studio without a cloud key.</p>
-    <p>Files and chat history stay on this computer. Cloud requests send document extracts to your provider. PDF identification may contact Crossref and send opening excerpts to a configured model.</p>
+    <p>Files and chat history stay on this computer. Cloud requests send document extracts to your provider. PDF identification may contact Crossref. AI metadata extraction is off by default.</p>
     <p>Figure search uses caption text. Check the original graph before drawing conclusions.</p>
     <p class="muted">Created by Hrishikesh Kamble · MIT licence</p>
   </section>
@@ -685,6 +691,9 @@ async function readTask(url, body, wait, state) {
   if (!complete) throw new Error('Connection interrupted.');
 }
 async function runTask(user, body, writing) {
+  const current = cfg.models.find(m=>m.id===cfg.model);
+  if (current?.provider==='openrouter' && !freeRouter(current.model) &&
+      !confirm('This OpenRouter model may spend credits. Continue with '+current.label+'?')) return;
   const base = '/notebooks/' + nb;
   const state = {text:'',notes:[],cites:[]};
   const signalBody = {...body,source_ids:selected(),model:cfg.model || null};
@@ -1320,13 +1329,14 @@ setInterval(pollInbox, 5000); pollInbox();
 /* ---------- AI model & API key settings ---------- */
 let conns = [];
 const provLabel = p => (cfg.providers[p] || { label: p }).label;
+const freeRouter = m => m === 'openrouter/free' || m.endsWith(':free');
 function newConn(provider) {
   const spec = cfg.providers[provider];
-  return { id: null, provider, api_key: '', base_url: spec.base_url || '', models: [], avail: [], has_key: false, key_hint: '' };
+  return { id: null, provider, api_key: '', base_url: spec.base_url || '', models: provider === 'openrouter' ? ['openrouter/free'] : [], freeOnly:provider==='openrouter', avail: [], has_key: false, key_hint: '' };
 }
 function connHtml(c, i) {
   const spec = cfg.providers[c.provider], local = !spec.key;
-  const names = [...new Set([...c.models, ...c.avail])].sort((a, b) => (c.models.includes(b) - c.models.includes(a)) || a.localeCompare(b));
+  const names = [...new Set([...c.models, ...c.avail, ...(c.provider==='openrouter'?['openrouter/free']:[])])].filter(m=>!c.freeOnly||freeRouter(m)).sort((a, b) => (c.models.includes(b) - c.models.includes(a)) || a.localeCompare(b));
   return `<div class="conn" data-i="${i}">
     <div class="conn-h"><select class="c-provider">${Object.entries(cfg.providers).map(([k, v]) =>
       `<option value="${k}"${k === c.provider ? ' selected' : ''}>${esc(v.label)}</option>`).join('')}</select>
@@ -1338,9 +1348,12 @@ function connHtml(c, i) {
         ? 'Install Ollama, run <code>ollama pull &lt;model&gt;</code>, keep it running. Nothing leaves your computer.'
         : 'Start the local server in LM Studio / llama.cpp / vLLM and paste its address (usually ends in /v1).'}</div>` : ''}
     <div class="btnrow"><button class="btn sm c-load">Load available models</button><span class="st c-status"></span></div>
+    ${c.provider==='openrouter'? `<label><input type="checkbox" class="freeOnly" ${c.freeOnly?'checked':''}> Free models only</label>
+      <button class="btn sm quota">Check daily quota</button> <span class="st q-status"></span>
+      <p class="muted">openrouter/free chooses an available free model. Daily limits apply across free models.</p>`:''}
     <label>Models to offer in the chat box</label>
     <input type="text" class="c-filter" placeholder="Filter…">
-    <div class="mlist">${names.length ? names.map(m => `<label><input type="checkbox" value="${esc(m)}"${c.models.includes(m) ? ' checked' : ''}> ${esc(m)}</label>`).join('')
+    <div class="mlist">${names.length ? names.map(m => `<label><input type="checkbox" value="${esc(m)}"${c.models.includes(m) ? ' checked' : ''}> ${esc(m)} ${c.provider==='openrouter'?(freeRouter(m)?'· Free':'· May cost credits'):''}</label>`).join('')
       : '<span class="muted" style="font-size:13px">Click “Load available models”, or type a model name below.</span>'}</div>
     <div class="btnrow"><input type="text" class="c-manual" placeholder="or type a model name" style="flex:1;width:auto"><button class="btn sm c-addm">Add</button></div>
     <div class="btnrow"><button class="btn sm c-test">Test the first selected model</button><span class="st c-tstatus"></span></div>
@@ -1359,7 +1372,17 @@ async function openSettings(first) {
     : 'Choose which AI answers your questions. Cloud providers need an API key; a model running on your own computer (Ollama, LM Studio) needs none. Keys are stored only on this computer, in <code>data/settings.json</code>.';
   try {
     const r = await api('/settings');
-    conns = r.connections.map(c => ({ ...c, api_key: '', avail: [] }));
+    conns = r.connections.map(c => ({ ...c, api_key: '', avail: [], freeOnly:c.provider==='openrouter' && c.models.every(freeRouter) }));
+    for (const [id, value] of [['importModel',r.import_model],['backupModel',r.backup]]) {
+      const field = document.getElementById(id);
+      field.replaceChildren(new Option('Off (default)',''));
+      for (const m of cfg.models) {
+        if (!m.conn_id || m.conn_id==='env') continue;
+        if (id==='backupModel' && !(m.provider==='ollama'||(m.provider==='openrouter' && freeRouter(m.model)))) continue;
+        field.add(new Option(m.provider+' · '+m.label,m.id));
+      }
+      field.value = value || '';
+    }
     $('#envNote').textContent = r.env_models.length ? 'Also available from the .env file: ' + r.env_models.join(', ') : '';
   } catch (e) { conns = []; }
   if (!conns.length) conns = [newConn(Object.keys(cfg.providers)[0])];
@@ -1380,14 +1403,29 @@ $('#conns').addEventListener('input', e => {
 $('#conns').addEventListener('change', e => {
   const c = connOf(e.target), t = e.target;
   if (t.classList.contains('c-provider')) { conns[+t.closest('.conn').dataset.i] = newConn(t.value); renderConns(); }
+  else if (t.matches('.freeOnly')) {
+    c.freeOnly = t.checked;
+    if (t.checked) { c.models = c.models.filter(freeRouter); if (!c.models.length) c.models.push('openrouter/free'); }
+    renderConns();
+  }
   else if (t.matches('.mlist input')) { c.models = t.checked ? [...c.models, t.value] : c.models.filter(m => m !== t.value); }
 });
 $('#conns').addEventListener('click', async e => {
   const t = e.target, card = t.closest('.conn'); if (!card) return;
   const c = connOf(t);
+  if (t.matches('.quota')) {
+    const status=card.querySelector('.q-status');
+    status.textContent='Checking…';
+    try {
+      const q=await post('/settings/quota',probe(c));
+      status.textContent=q.remaining+' of '+q.limit+' free requests left today (UTC)';
+    } catch (e) { status.textContent=e.message; }
+    return;
+  }
   if (t.classList.contains('c-remove')) { conns.splice(+card.dataset.i, 1); renderConns(); }
   else if (t.classList.contains('c-addm')) {
     const inp = card.querySelector('.c-manual'), v = inp.value.trim();
+    if (v && c.freeOnly && !freeRouter(v)) return alert('Free models only is enabled. Choose openrouter/free or a :free model.');
     if (v && !c.models.includes(v)) { c.models.push(v); renderConns(); }
   } else if (t.classList.contains('c-load')) {
     stat(t, '.c-status', 'Loading…');
@@ -1398,6 +1436,7 @@ $('#conns').addEventListener('click', async e => {
     } catch (err) { stat(t, '.c-status', err.message).classList.add('bad'); }
   } else if (t.classList.contains('c-test')) {
     if (!c.models.length) { stat(t, '.c-tstatus', 'Tick or add a model first.').classList.add('bad'); return; }
+    if (c.provider==='openrouter' && !freeRouter(c.models[0]) && !confirm('Testing this model may use credits. Continue?')) return;
     stat(t, '.c-tstatus', 'Testing…');
     try {
       const r = await post('/settings/test', { ...probe(c), model: c.models[0] });
@@ -1412,6 +1451,7 @@ $('#setSave').onclick = async () => {
   if (bad) { $('#setMsg').className = 'bad'; $('#setMsg').textContent = `Pick at least one model for “${provLabel(bad.provider)}” (or remove it).`; return; }
   try {
     await api('/settings', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({
+      import_model:$('#importModel').value,backup:$('#backupModel').value,
       connections: conns.map(c => ({ id: c.id, provider: c.provider, api_key: c.api_key, base_url: c.base_url, models: c.models })) }) });
     const c = await api('/config'); cfg.models = c.models; fillModels();
     $('#setDlg').close();

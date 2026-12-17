@@ -46,7 +46,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(app.search,"enabled",True), patch.object(app.search,"status","Ready"), \
              patch.object(app.search,"embed",side_effect=OSError("offline")),patch.object(app,"llm",return_value="OK") as reply:
             r = await self.client.post(self.path+"/chat",json={**self.payload,"history":[{"role":"assistant","content":"stray"}]})
-            self.assertEqual(r.json()["citations"][0]["source"], "paper.txt")
+            self.assertIn("café",r.json()["citations"][0]["snippet"])
             self.assertEqual([m["role"] for m in reply.call_args.args[0]],["system","user"])
             self.assertIn("keywords",app.search.status)
 
@@ -113,3 +113,27 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                 r=await self.client.post(self.path+"/generate?stream=true",json={**body,"confirmed":True})
                 self.assertIn("Retrying",r.text)
                 self.assertIn('"done":true',r.text)
+
+    async def test_no_import_ai_by_default(self):
+        with patch.object(app,"load_settings",return_value={"connections":[{"models":["paid"]}]}), patch.object(app,"llm") as llm:
+            app.get_metadata("sample.pdf",[(1,"Example document without DOI")])
+            llm.assert_not_called()
+        with patch.object(app,"load_settings",return_value={"import_model":"abc::test"}), patch.object(app,"llm",return_value="{}") as llm:
+            app.llm_metadata("Sample")
+            self.assertEqual(llm.call_args.kwargs["model"],"abc::test")
+
+    async def test_quota(self):
+        with patch.object(app.httpx,"get") as get:
+            get.return_value.json.return_value={"data":{"free_model_daily_requests":{"remaining":4,"limit":50}}}
+            result=app.quota(app.ProbeBody(provider="openrouter",api_key="test"))
+            self.assertEqual(result,{"remaining":4,"limit":50})
+
+    async def test_backup(self):
+        async def limited(info,*args):
+            if info == INFO:
+                raise httpx.HTTPStatusError("limit",request=None,response=httpx.Response(429,headers={"Retry-After":"17"}))
+            yield "OK","stop"
+        for name in ["openrouter/openrouter/free","openrouter/paid"]:
+            with patch.object(app,"load_settings",return_value={"backup":"id"}), patch.object(app,"model_info",return_value=(name,{},False)),patch.object(providers,"events",limited):
+                lines = "".join([x async for x in app.as_lines(app.model_events(INFO,[],10))])
+                self.assertIn("OK" if name.endswith("/free") else "17 seconds",lines)

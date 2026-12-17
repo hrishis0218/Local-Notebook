@@ -525,7 +525,8 @@ def parse_cr(m):
 
 def llm_metadata(text):
     """Ask the cloud LLM to read title/authors/year from the first pages (fallback when no DOI)."""
-    if not all_models() or not text.strip():
+    model = load_settings().get("import_model")
+    if not model or not text.strip():
         return None
     prompt = (
         "Extract bibliographic metadata of the document from the text of its first pages. "
@@ -533,7 +534,7 @@ def llm_metadata(text):
         '"journal": str or null, "doi": str or null}. Use null when unknown; do not guess.\n\n' + text[:3500]
     )
     try:
-        out = llm([{"role": "user", "content": prompt}], max_tokens=400)
+        out = llm([{"role": "user", "content": prompt}], max_tokens=400, model=model)
         j = json.loads(out[out.index("{"): out.rindex("}") + 1])
     except Exception:
         return None
@@ -1027,6 +1028,8 @@ class Conn(BaseModel):
 
 
 class SettingsBody(BaseModel):
+    import_model: str = ""
+    backup: str = ""
     connections: list[Conn]
 
 
@@ -1074,7 +1077,8 @@ def _mask(key):
 
 @app.get("/api/settings")
 def get_settings():
-    return {"connections": [{"id": c["id"], "provider": c["provider"], "base_url": c.get("base_url", ""),
+    settings = load_settings()
+    return {"import_model":settings.get("import_model",""), "backup":settings.get("backup",""), "connections": [{"id": c["id"], "provider": c["provider"], "base_url": c.get("base_url", ""),
                              "models": c.get("models", []), "has_key": bool(c.get("api_key")),
                              "key_hint": _mask(c.get("api_key"))} for c in load_settings()["connections"]],
             "env_models": ENV_MODELS}
@@ -1091,7 +1095,12 @@ def put_settings(body: SettingsBody):
         key = (c.api_key or "").strip() or prev.get("api_key", "")  # empty field = keep the saved key
         out.append({"id": c.id if c.id in old else uuid.uuid4().hex[:6], "provider": c.provider, "api_key": key,
                     "base_url": (c.base_url or "").strip(), "models": list(dict.fromkeys(m.strip() for m in c.models if m.strip()))})
-    save_settings({"connections": out})
+    choices = {c["id"]+"::"+m:(c["provider"],m) for c in out for m in c["models"]}
+    backup = choices.get(body.backup)
+    allowed = backup and (backup[0] == "ollama" or
+        (backup[0] == "openrouter" and (backup[1] == "openrouter/free" or backup[1].endswith(":free"))))
+    save_settings({"connections":out, "import_model":body.import_model if body.import_model in choices else "",
+                   "backup":body.backup if allowed else ""})
     return get_settings()
 
 
@@ -1101,12 +1110,28 @@ def _probe_creds(b: ProbeBody):
     key, base = (b.api_key or "").strip(), (b.base_url or "").strip()
     if b.conn_id:  # the browser never sees saved keys, so fall back to the stored one
         c = next((c for c in load_settings()["connections"] if c["id"] == b.conn_id), None)
-        if c:
+        if c and c["provider"] == b.provider:
             key = key or c.get("api_key", "")
             base = base or c.get("base_url", "")
     if PROVIDERS[b.provider]["key"] and not key and b.provider != "openrouter":
         raise HTTPException(400, "Paste your API key first.")
     return key, base
+
+
+@app.post("/api/settings/quota")
+def quota(b: ProbeBody):
+    if b.provider != "openrouter":
+        raise HTTPException(400, "Only OpenRouter reports this quota.")
+    key, _ = _probe_creds(b)
+    if not key:
+        raise HTTPException(400, "Enter your OpenRouter key first.")
+    try:
+        r = httpx.get("https://openrouter.ai/api/v1/key", headers={"Authorization":"Bearer "+key},timeout=12)
+        r.raise_for_status()
+        counter = r.json()["data"]["free_model_daily_requests"]
+        return {"remaining":int(counter["remaining"]), "limit":int(counter["limit"])}
+    except Exception:
+        raise HTTPException(502, "Daily quota unavailable. Check your key or OpenRouter Activity.")
 
 
 @app.post("/api/settings/models")
@@ -1586,7 +1611,7 @@ def estimate(nid: int, body: GenReq):
     return writing_plan(nid, body, True)
 
 
-async def model_events(info, messages, limit, retry=False):
+async def model_events(info, messages, limit, retry=False, allow_backup=True):
     from providers import events
     from contextlib import aclosing
     for attempt in range(3 if retry else 1):
@@ -1606,7 +1631,20 @@ async def model_events(info, messages, limit, retry=False):
             return
         except Exception as exc:
             code = getattr(getattr(exc, "response", None), "status_code", None) or getattr(exc, "status_code", None)
-            if code in (429, 502, 503, 504) and retry and attempt < 2 and not output:
+            headers = getattr(getattr(exc, "response", None), "headers", {})
+            after = headers.get("retry-after", "")
+            remaining = headers.get("x-ratelimit-remaining")
+            if code in (429, 502, 503, 504) and not output and allow_backup:
+                backup = load_settings().get("backup")
+                if backup:
+                    alt = model_info(backup)
+                    if alt[0] != info[0] and (alt[0].startswith("ollama_chat/") or
+                            alt[0].startswith("openrouter/") and (alt[0].endswith(":free") or alt[0]=="openrouter/openrouter/free")):
+                        yield {"progress":"Switching to your backup · " + alt[0]}
+                        async for item in model_events(alt, messages, limit, retry, False):
+                            yield item
+                        return
+            if code in (429, 502, 503, 504) and not after and remaining != "0" and retry and attempt < 2 and not output:
                 delay = 3 * (attempt + 1)
                 yield {"progress": f"Provider busy. Retrying in {delay} seconds…"}
                 await asyncio.sleep(delay)
@@ -1614,7 +1652,19 @@ async def model_events(info, messages, limit, retry=False):
             if code in (401, 403):
                 detail = "Check your provider key and access to the selected model."
             elif code == 429:
-                detail = "Provider rate limit reached. Wait before retrying."
+                detail = "Rate limit reached (429). "
+                if after.isdigit():
+                    detail += f"Retry in {int(after)} seconds. "
+                elif after:
+                    detail += "Wait until the provider allows another request. "
+                if info[0].startswith("openrouter/"):
+                    detail += "Check daily quota in Settings → AI models. If requests remain, try openrouter/free or wait for provider capacity."
+            elif code == 402:
+                detail = "Insufficient credits (402). Select openrouter/free for free OpenRouter requests."
+            elif code == 404:
+                detail = "Model unavailable (404). Reload the model list."
+            elif code in (502,503,504):
+                detail = f"Provider unavailable ({code}). Try another model or wait."
             elif type(exc) is ValueError:
                 detail = str(exc)
             else:
