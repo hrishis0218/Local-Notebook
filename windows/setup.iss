@@ -1,7 +1,11 @@
 [Setup]
 AppId=LocalNotebook.HrishikeshKamble.Preview
 AppName=Local Notebook Preview
-AppVersion=0.2.1
+AppVersion=0.3.0
+AppPublisher=Hrishikesh Kamble
+AppPublisherURL=https://github.com/hrishis0218/Local-Notebook
+VersionInfoVersion=0.3.0.0
+VersionInfoDescription=Local Notebook Setup
 DefaultDirName={localappdata}\Programs\Local Notebook Preview
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -19,3 +23,6 @@ Source: "..\bundle\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs 
 [Icons]
 Name: "{autoprograms}\Local Notebook Preview"; Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\launch.py"""; WorkingDir: "{app}"; IconFilename: "{app}\book.ico"
 Name: "{autodesktop}\Local Notebook Preview"; Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\launch.py"""; WorkingDir: "{app}"; IconFilename: "{app}\book.ico"
+
+[Run]
+Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\launch.py"""; WorkingDir: "{app}"; Description: "Launch Local Notebook"; Flags: postinstall nowait skipifsilent

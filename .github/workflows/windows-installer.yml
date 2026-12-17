@@ -2,7 +2,7 @@ name: Build Windows installer
 on:
   workflow_dispatch:
   push:
-    branches: ['desktop-v0.2', 'main']
+    branches: ['desktop-v0.2', 'desktop-v0.3', 'main']
     tags: ['v*']
 permissions:
   contents: read
@@ -23,7 +23,8 @@ jobs:
           New-Item -ItemType Directory -Path bundle/runtime -Force
           Invoke-WebRequest https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip -OutFile runtime.zip
           Expand-Archive runtime.zip bundle/runtime
-          python -m pip install Pillow
+          python -m pip install Pillow playwright pymupdf==1.26.6
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python windows/icon.py
           npm install --prefix vendor --ignore-scripts katex@0.16.22 marked@15.0.12 dompurify@3.2.6
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -49,12 +50,22 @@ jobs:
           try {
             python windows/smoke.py
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            python windows/ui_test.py
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
             if (-not $process.CloseMainWindow() -or -not $process.WaitForExit(20000)) { throw "Window failed to close" }
           } finally { if (-not $process.HasExited) { Stop-Process -Id $process.Id } }
+      - name: Record installer digest
+        shell: pwsh
+        run: |
+          $file = "Local-Notebook-Setup-x64.exe"
+          $hash = (Get-FileHash "release/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $file" | Set-Content "release/$file.sha256" -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: Windows-x64-installer
-          path: release/Local-Notebook-Setup-x64.exe
+          path: |
+            release/Local-Notebook-Setup-x64.exe
+            release/Local-Notebook-Setup-x64.exe.sha256
           if-no-files-found: error
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -71,4 +82,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "Windows x64 installer." --repo "$GITHUB_REPOSITORY"
-          gh release upload "$GITHUB_REF_NAME" Local-Notebook-Setup-x64.exe --repo "$GITHUB_REPOSITORY"
+          gh release upload "$GITHUB_REF_NAME" Local-Notebook-Setup-x64.exe Local-Notebook-Setup-x64.exe.sha256 --repo "$GITHUB_REPOSITORY"

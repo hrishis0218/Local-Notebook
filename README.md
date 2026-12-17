@@ -14,7 +14,13 @@
   <a href="#developer-guide">Run from source</a>
 </p>
 
-## Find the page you remember
+> **Do I need an API key?** Search and reading work immediately. **AI chat and writing require a model.** Connect a cloud provider with your own API key, or run a local model through Ollama or LM Studio without a cloud key. The installer does not include a model or API credits.
+
+## About Local Notebook
+
+Local Notebook is a desktop library for research papers, team reports and study notes. It keeps a searchable copy of your documents on your computer and lets you check answers against the original pages.
+
+### Find the page you remember
 
 Remember a phrase but can't remember the file? Search a whole folder, open the matching PDF page and see the words highlighted. **Search works without an AI account.** Connect a model when you want to compare documents or turn your notes into a first draft.
 
@@ -37,6 +43,24 @@ Remember a phrase but can't remember the file? Search a whole folder, open the m
 | Study a topic | Select your lecture notes and choose **Study guide** or **FAQ**. |
 | Review research | Ask “Which papers measured the film thickness directly? Quote the method and give the page.” |
 | Build a bibliography | Check the paper metadata, then copy APA, ACS or IEEE references or export BibTeX. |
+
+## Desktop 0.3 features (preview builds)
+
+- **Open after installation.** Leave **Launch Local Notebook** selected on the final setup screen to open the app immediately.
+- **Reading preferences.** In **Settings → Appearance**, choose system, light or dark mode and a reading size from 85% to 150%. Use **Save appearance**. The **About** tab shows the installed version.
+- **Find a graph.** Choose **Search inside documents → PDF figures**. Browse or enter caption words such as “Raman spectrum”. Open a match to see the original PDF page with its figure label highlighted. Chat also offers figure links for detectable captions in retrieved passages.
+
+Figure lookup uses indexed caption text. It can miss scans, unusual labels, short captions or text split across passages, and may match references in the body. The model receives text excerpts and cannot read values directly from a graph.
+
+## Windows download and publisher
+
+This preview is unsigned. Windows may show an unrecognised publisher warning. Only download from the [project releases](https://github.com/hrishis0218/Local-Notebook/releases). For releases with a SHA-256 file, compare it with the output of the following PowerShell command in the download folder.
+
+```powershell
+Get-FileHash .\Local-Notebook-Setup-x64.exe -Algorithm SHA256
+```
+
+A matching hash checks that the file matches the release. It does not establish a verified publisher identity. If the hash differs or Windows reports a specific threat, stop and report the issue.
 
 ## AI and privacy
 
@@ -130,13 +154,13 @@ The importer extracts text, resolves available metadata, checks duplicates and s
 <details>
 <summary><strong>Build the Windows installer</strong></summary>
 
-The GitHub workflow builds the Inno Setup version on Windows, checks the installed window and text search, then uploads an installer artifact. Push to `desktop-v0.2` or `main`, or run **Build Windows installer** manually. Tags matching `v*` attach the tested installer to a draft release. The preview is unsigned. The cross-built NSIS variant uses the same bundle. To reproduce it, place the x64 Python 3.12.10 embedded distribution in `bundle/runtime`, install the Windows requirements into its `Lib/site-packages` and install the frontend packages listed in the workflow under `vendor`. Run `python windows/icon.py` with Pillow, then `python windows/assemble.py` and `makensis windows/preview.nsi` from the repository root.
+The GitHub workflow builds the Inno Setup version on Windows, checks the installed window and text search, then uploads an installer artifact. Push to `desktop-v0.3` or `main`, or run **Build Windows installer** manually. Tags matching `v*` attach the tested installer to a draft release. The preview is unsigned. The cross-built NSIS variant uses the same bundle. To reproduce it, place the x64 Python 3.12.10 embedded distribution in `bundle/runtime`, install the Windows requirements into its `Lib/site-packages` and install the frontend packages listed in the workflow under `vendor`. Run `python windows/icon.py` with Pillow, then `python windows/assemble.py` and `makensis windows/preview.nsi` from the repository root.
 
 </details>
 
 ### Roadmap
 
-Planned features include streaming answers, figure search by caption, shared libraries with password protection and OCR for scanned documents.
+Planned features include streaming answers, shared libraries with password protection and OCR for scanned documents.
 
 ---
 
