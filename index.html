@@ -8,10 +8,10 @@
   try { const saved = localStorage.getItem('theme'); document.documentElement.dataset.theme = ['light','dark'].includes(saved) ? saved :
     (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch { document.documentElement.dataset.theme = 'light'; }
 </script>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/dompurify/dist/purify.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.6/dist/purify.min.js"></script>
 <style>
   :root { --bg:#faf9f6; --side:#f3f1ec; --panel:#fff; --line:#e6e2da; --text:#1f1d1a; --muted:#7a756c; --accent:#2f6f62;
           --soft:#e1eeea; --chip:#efece5; --code:#f1eee8; --hover:#e8e5de; --shadow:0 2px 14px rgba(0,0,0,.07);
@@ -259,6 +259,12 @@
   .figureLinks {display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
   .figureLink {border:1px solid var(--line);background:var(--soft);color:var(--accent);border-radius:8px;padding:6px 10px}
   #matches .result small {color:var(--accent)}
+  #scope {max-width:42%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:var(--soft);color:var(--accent);border:0;border-radius:20px;padding:5px 10px}
+  #scopeList {max-height:46vh;overflow:auto;margin:10px 0}
+  #scopeList label {display:flex;gap:8px;align-items:center;padding:8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+  #stopTask {background:var(--text);color:var(--bg);border:0;border-radius:16px;padding:6px 13px}
+  .streamText {white-space:pre-wrap;overflow-wrap:anywhere;font-size:calc(16px * var(--readingScale))}
+  .comp-row {flex-wrap:wrap}
 </style>
 </head>
 <body>
@@ -329,7 +335,9 @@
         <textarea id="q" rows="1" placeholder="Ask about your documents…" autocomplete="off"></textarea>
         <div class="comp-row">
           <button class="icon-btn" id="plusBtn" title="Add files" data-icon="plus"></button>
+          <button id="scope" title="Choose documents">All documents ▾</button>
           <span class="spacer"></span>
+          <button id="stopTask" hidden>■ Stop</button>
           <label class="modelpick" title="Choose the AI model"><select id="modelSelect"></select><span class="chev" data-icon="chev"></span></label>
           <button id="send" title="Send (Enter)" disabled data-icon="send"></button>
         </div>
@@ -347,6 +355,12 @@
   </div></div>
 </div>
 
+<dialog id="scopeDlg">
+  <h3>Choose documents</h3>
+  <input type="text" id="scopeFilter" placeholder="Filter by title, author or year…" aria-label="Filter documents">
+  <div id="scopeList"></div>
+  <div class="actions"><button class="btn" id="scopeAll">All documents</button><button class="btn" id="scopeCancel">Cancel</button><button class="btn primary" id="scopeApply">Apply</button></div>
+</dialog>
 <dialog id="setDlg" class="wide">
   <header><h3>Settings</h3><button class="ghost" id="closePrefs" aria-label="Close settings">✕</button></header>
   <div class="choiceBar" id="prefTabs">
@@ -587,7 +601,7 @@ function showEmpty() {
   const n = Object.keys(sources).length;
   const d = document.createElement('div'); d.className = 'empty';
   d.innerHTML = `<div class="hello">What would you like to know?</div><div class="sub">${!nb ? 'Create a notebook to get started.' : n
-    ? `Ask about the ${n} paper${n > 1 ? 's' : ''} in this notebook, or tick a few on the left to narrow it down.`
+    ? `Ask about the ${n} paper${n > 1 ? 's' : ''} in this notebook, or use the document picker below to narrow your search.`
     : 'Add documents on the left, or drop PDFs into the inbox folder, to get started.'}</div>`;
   if (n) {
     const c = document.createElement('div'); c.className = 'chips';
@@ -627,7 +641,13 @@ async function loadChat() {
 }
 
 /* ---------- asking ---------- */
+let requestController;
+$('#stopTask').onclick = () => requestController?.abort();
 function setBusy(v) {
+  $('#stopTask').hidden = !v;
+  $('#send').hidden = v;
+  $('#scope').disabled = $('#modelSelect').disabled = v;
+  if (v) requestController = new AbortController();
   busy = v;
   for (const id of ['#nbSelect','#newNb','#clear']) $(id).disabled = v;
   $('#delNb').disabled = v || importing;
@@ -635,32 +655,85 @@ function setBusy(v) {
   if (v) viewChat(true);
   fit();
 }
+async function readTask(url, body, wait, state) {
+  const response = await fetch('/api' + url, {method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(body), signal:requestController.signal});
+  if (!response.ok) throw new Error((await response.json()).detail || response.statusText);
+  const stream = response.body.getReader(), decoder = new TextDecoder();
+  let buffer = '', complete = false;
+  while (true) {
+    const {value,done} = await stream.read();
+    if (done) break;
+    buffer += decoder.decode(value,{stream:true});
+    const lines = buffer.split('\n'); buffer = lines.pop();
+    for (const line of lines) {
+      if (!line) continue;
+      const event = JSON.parse(line);
+      if (event.error) throw new Error(event.error);
+      if (event.citations) state.cites = event.citations;
+      if (event.progress) wait.textContent = event.progress;
+      if (event.note) state.notes.push(event.note);
+      if (event.delta) {
+        if (!state.text) { wait.textContent = ''; wait.classList.add('streamText'); }
+        state.text += event.delta;
+        wait.append(document.createTextNode(event.delta));
+        scrollDown();
+      }
+      if (event.done) complete = true;
+    }
+  }
+  if (!complete) throw new Error('Connection interrupted.');
+}
+async function runTask(user, body, writing) {
+  const base = '/notebooks/' + nb;
+  const state = {text:'',notes:[],cites:[]};
+  const signalBody = {...body,source_ids:selected(),model:cfg.model || null};
+  setBusy(true);
+  let wait, started = false;
+  try {
+    if (writing) {
+      const plan = await api(base + '/estimate',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(signalBody),signal:requestController.signal});
+      if (plan.calls > 1 && !confirm('This will process ' + plan.documents + ' documents in about ' + plan.calls + ' model calls. Each call may be retried twice. Cloud usage may cost money. Continue?')) return;
+      signalBody.confirmed = plan.calls > 1;
+    }
+    started = true;
+    chat.push(user); clearEmpty(); addUser(user.text);
+    wait = addThinking(writing ? 'Preparing documents…' : 'Searching your documents…');
+    await readTask(base + (writing ? '/generate?stream=true' : '/chat/stream'), signalBody, wait, state);
+    wait.remove();
+    const m = {role:'bot',text:state.text,cites:state.cites,kind:writing?'gen':'chat'};
+    chat.push(m); drawBot(m);
+  } catch (error) {
+    wait?.remove();
+    const stopped = requestController.signal.aborted;
+    const message = stopped ? 'Stopped.' : error.message;
+    const partial = state.text || state.notes.join('\n\n');
+    if (started && partial) {
+      user.kind = 'gen';
+      const m = {role:'bot',kind:'gen',text:'**Incomplete · ' + (state.text?'partial response':'working notes') + '**\n\n' + partial,cites:state.cites};
+      chat.push(m); drawBot(m);
+    } else if (started) {
+      chat.pop(); renderChat();
+      if (!writing && !qEl.value) qEl.value = user.text;
+    }
+    addError(message);
+  } finally {
+    if (started) saveChat();
+    setBusy(false);
+  }
+}
 async function ask(q) {
   q = q.trim(); if (!q || busy) return;
   if (!nb) { alert('Create a notebook first.'); return; }
   if (!cfg.models.length) { openSettings(true); return; }
-  setBusy(true);
-  const history = chat.filter(m => m.kind !== 'gen').map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
-  chat.push({ role: 'user', text: q }); clearEmpty(); addUser(q);
-  const wait = addThinking('Searching your documents…');
-  try {
-    const r = await post(`/notebooks/${nb}/chat`, { question: q, history, source_ids: selected(), model: cfg.model || null });
-    wait.remove(); const m = { role: 'bot', text: r.answer, cites: r.citations }; chat.push(m); drawBot(m);
-  } catch (err) { wait.remove(); chat.pop(); addError(err.message); $('#q').value = q; }
-  saveChat(); setBusy(false);
+  const history = chat.filter(m => m.kind !== 'gen').slice(-6).map(m => ({role:m.role === 'user'?'user':'assistant',content:m.text}));
+  await runTask({role:'user',text:q},{question:q,history},false);
 }
-async function runGen(kind, label, instruction) {
+async function runGen(kind,label,instruction) {
   if (!nb || busy) return;
   if (!cfg.models.length) { openSettings(true); return; }
-  setBusy(true); clearEmpty();
-  const u = { role: 'user', kind: 'gen', text: instruction ? `Write: ${instruction}` : `Generate: ${label}` };
-  chat.push(u); addUser(u.text);
-  const wait = addThinking(instruction ? 'Writing from your documents…' : `Writing the ${label.toLowerCase()}…`);
-  try {
-    const r = await post(`/notebooks/${nb}/generate`, { kind, instruction: instruction || null, source_ids: selected(), model: cfg.model || null });
-    wait.remove(); const m = { role: 'bot', kind: 'gen', text: r.text }; chat.push(m); drawBot(m);
-  } catch (err) { wait.remove(); chat.pop(); addError(err.message); }
-  saveChat(); setBusy(false);
+  await runTask({role:'user',kind:'gen',text:instruction?'Write: '+instruction:'Generate: '+label},{kind,instruction:instruction||null},true);
 }
 document.querySelectorAll('[data-gen]').forEach(b => b.onclick = () => runGen(b.dataset.gen, b.textContent));
 $('#writeBtn').onclick = () => $('#writeDlg').showModal();
@@ -754,7 +827,8 @@ $('#phraseForm').onsubmit = async event => {
         openSource({...hit, phrase:hit.phrase || phrase});
       };
       const excerpt = document.createElement('p');
-      const at = hit.snippet.toLowerCase().indexOf(phrase.toLowerCase());
+      const fold = value => value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+      const at = fold(hit.snippet).indexOf(fold(phrase));
       if (!phrase || at < 0) excerpt.textContent = hit.snippet;
       else {
         const match = document.createElement('mark');
@@ -903,7 +977,39 @@ const tip = x => { const m = x.meta || {};
   const t = [m.title, (m.authors || []).map(a => a.family).join(', '), m.year, m.journal].filter(Boolean).join(' — ');
   return (t || x.name) + (m.original_name ? '\n(file: ' + m.original_name + ')' : ''); };
 const selected = () => [...document.querySelectorAll('.srcCheck:checked')].map(c => +c.value);
+function updateScopeLabel() {
+  const ids = selected();
+  const doc = sources[ids[0]];
+  const label = !ids.length ? 'All documents' : ids.length === 1 ? doc?.meta?.title || doc?.name || '1 document' : ids.length + ' documents';
+  $('#scope').textContent = label + ' ▾';
+  $('#scope').title = label;
+}
+$('#scope').onclick = () => {
+  const picks = new Set(selected());
+  $('#scopeFilter').value = '';
+  $('#scopeList').replaceChildren();
+  for (const row of document.querySelectorAll('#sources .src')) {
+    const id = Number(row.querySelector('input').value);
+    const label = document.createElement('label'), box = document.createElement('input');
+    box.type = 'checkbox'; box.checked = picks.has(id); box.value = id;
+    label.dataset.q = row.dataset.q;
+    label.append(box, sources[id]?.meta?.title || sources[id]?.name || row.innerText);
+    $('#scopeList').append(label);
+  }
+  $('#scopeDlg').showModal();
+};
+$('#scopeFilter').oninput = e => {
+  for (const row of $('#scopeList').children) row.hidden = !row.dataset.q.includes(e.target.value.toLowerCase());
+};
+function applyScope(ids) {
+  for (const box of document.querySelectorAll('.srcCheck')) box.checked = ids.has(box.value);
+  updateSel(); $('#scopeDlg').close();
+}
+$('#scopeAll').onclick = () => applyScope(new Set());
+$('#scopeCancel').onclick = () => $('#scopeDlg').close();
+$('#scopeApply').onclick = () => applyScope(new Set([...document.querySelectorAll('#scopeList input:checked')].map(x => x.value)));
 function updateSel() {
+  updateScopeLabel();
   const n = selected().length;
   $('#selInfo').textContent = n ? `${n} selected` : 'Searching all documents';
 }
@@ -916,7 +1022,7 @@ function applyFilter() {
 }
 async function loadSources() {
   const target = nb;
-  if (!nb) { $('#sources').innerHTML = '<div class="pad"><h3>Add your first documents</h3>Choose Add folder or Add files to create your library. Search works without an AI account.</div>'; applyFilter(); return; }
+  if (!nb) { updateScopeLabel(); $('#sources').innerHTML = '<div class="pad"><h3>Add your first documents</h3>Choose Add folder or Add files to create your library. Search works without an AI account.</div>'; applyFilter(); return; }
   const s = await api(`/notebooks/${nb}/sources`);
   if (target !== nb) return;
   sources = {};
@@ -932,7 +1038,7 @@ async function loadSources() {
       `<button class="icon-btn sm" data-edit="${x.id}" title="Edit title / authors / year">${ico('pencil')}</button>` +
       `<button class="icon-btn sm" data-del="${x.id}" title="Remove from library">${ico('x')}</button></span></div>`;
   }).join('') : '<div class="hint">No documents yet. Click “Add files” or drop PDFs into the inbox folder.</div>';
-  applyFilter();
+  applyFilter(); updateSel();
   if (!chat.length) renderChat();
 }
 $('#srcFilter').oninput = applyFilter;
@@ -1182,7 +1288,7 @@ const setLeft = closed => { document.body.classList.toggle('left-closed', closed
 $('#collapseLeft').onclick = () => setLeft(true);
 $('#openLeft').onclick = () => setLeft(false);
 if (ls.get('left') === '1' || (ls.get('left') === null && innerWidth < 820)) document.body.classList.add('left-closed');
-$('#clear').onclick = () => { if (confirm('Clear this chat history in this notebook?')) { chat = []; saveChat(); renderChat(); } };
+$('#clear').onclick = () => { if (confirm('Clear this chat history in this notebook?')) { chat = []; try { localStorage.removeItem(key()); } catch {} saveChat(); renderChat(); } };
 
 /* ---------- inbox progress (drop-folder indexing) ---------- */
 let lastDone = null;

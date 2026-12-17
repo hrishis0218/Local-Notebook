@@ -53,5 +53,34 @@ with sync_playwright() as pw:
       {...hit, n:1, figures:[hit.phrase]}]}) && true""", results[0])
     ui.click(".figureLink")
     expect(ui.locator("#pageNumber")).to_have_text("2 / 2")
+    ui.click("#vClose")
+    ui.click("#scope")
+    ui.fill("#scopeFilter", "spectra")
+    ui.locator("#scopeList input").first.check()
+    ui.click("#scopeApply")
+    expect(ui.locator("#scope")).to_contain_text("spectra")
+    # Simulate the transport only. No account or saved settings are modified.
+    ui.evaluate("""() => {
+      cfg.models = [{id:'test',provider:'custom',label:'test'}];
+      fillModels();
+      const original = window.fetch;
+      window.fetch = (url, opts) => {
+        if (!String(url).endsWith('/chat/stream')) return original(url, opts);
+        return new Response(new ReadableStream({start(controller) {
+          controller.enqueue(new TextEncoder().encode(JSON.stringify({delta:'Working draft'}) + String.fromCharCode(10)));
+          opts.signal.addEventListener('abort', () => controller.error(new DOMException('Stopped', 'AbortError')));
+        }}));
+      };
+    }""")
+    ui.fill("#q","What does the graph show?")
+    ui.click("#send")
+    expect(ui.locator(".streamText")).to_contain_text("Working draft")
+    ui.click("#stopTask")
+    expect(ui.locator("#send")).to_be_visible()
+    expect(ui.locator("#thread")).to_contain_text("Incomplete")
+    ui.once("dialog", lambda dialog: dialog.accept())
+    with ui.expect_response(lambda r: r.url.endswith("/history") and r.request.method == "PUT"):
+        ui.click("#clear")
+    ui.wait_for_function("async () => !(await (await fetch('/api/notebooks/' + nb + '/history')).json())")
     assert not errors, errors
     browser.close()

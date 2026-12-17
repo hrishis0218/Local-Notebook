@@ -4,7 +4,7 @@ import os
 import httpx
 
 
-def complete(name, settings, messages, limit):
+def build_request(name, settings, messages, limit):
     provider, _, model = name.partition('/')
     if not model:
         model, provider = name, 'openai'
@@ -27,6 +27,11 @@ def complete(name, settings, messages, limit):
         if provider == 'openai' and not settings.get('api_base'):
             payload['max_completion_tokens'] = payload.pop('max_tokens')
         url = settings.get('api_base', bases[provider]) + '/chat/completions'
+    return provider, url, headers, payload
+
+
+def complete(name, settings, messages, limit):
+    provider, url, headers, payload = build_request(name, settings, messages, limit)
     response = httpx.post(url, headers=headers, json=payload, timeout=180)
     if response.status_code == 429:
         raise ValueError("Provider rate limit reached. Wait before retrying or select another model.")
@@ -55,3 +60,48 @@ def answer(result, provider):
     if isinstance(body,str) and body.strip():
         return body
     raise ValueError(f"No answer text received (finish reason {reason}). Try a shorter question or another model.")
+
+
+def delta(event, provider):
+    """Normalise native desktop events and LiteLLM's OpenAI-compatible chunks."""
+    if event.get("error"):
+        raise ValueError("The provider interrupted the response.")
+    if provider == "anthropic":
+        part = event.get("delta") or {}
+        return part.get("text", ""), part.get("stop_reason")
+    if provider in ("ollama", "ollama_chat"):
+        return (event.get("message") or {}).get("content", ""), event.get("done_reason") or ("stop" if event.get("done") else None)
+    choice = (event.get("choices") or [{}])[0]
+    part = choice.get("delta") or choice.get("message") or {}
+    if part.get("refusal"):
+        raise ValueError("The provider declined the request.")
+    return part.get("content") or "", choice.get("finish_reason")
+
+
+async def events(info, messages, limit):
+    import json
+    name, settings, _ = info
+    if os.getenv("NOTEBOOK_DESKTOP") != "1":
+        import litellm
+        response = await litellm.acompletion(model=name, messages=messages, max_tokens=limit,
+                                             stream=True, num_retries=0, timeout=180, drop_params=True, **settings)
+        try:
+            async for event in response:
+                yield delta(event.model_dump() if hasattr(event, "model_dump") else dict(event), "litellm")
+        finally:
+            if hasattr(response, "aclose"):
+                await response.aclose()
+        return
+    provider, url, headers, payload = build_request(name, settings, messages, limit)
+    payload["stream"] = True
+    async with httpx.AsyncClient(timeout=180) as client:
+        async with client.stream("POST", url, headers=headers, json=payload) as response:
+            response.raise_for_status()
+            async for line in response.aiter_lines():
+                if line.startswith("data:"):
+                    line = line[5:].strip()
+                elif not line.startswith("{"):
+                    continue
+                if line == "[DONE]":
+                    break
+                yield delta(json.loads(line), provider)

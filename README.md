@@ -44,7 +44,15 @@ Remember a phrase but can't remember the file? Search a whole folder, open the m
 | Review research | Ask “Which papers measured the film thickness directly? Quote the method and give the page.” |
 | Build a bibliography | Check the paper metadata, then copy APA, ACS or IEEE references or export BibTeX. |
 
-## Desktop 0.3 features (preview builds)
+## In development · 0.4
+
+- In Chat, choose **All documents** to select a smaller set by title, year or author. The Library still manages files.
+- Replies arrive gradually. Choose **Stop** to interrupt a request. Completed notes and partial replies remain marked as incomplete. Cloud services may charge for work already started.
+- Writing jobs show an estimate before multiple calls. The limit is 12 planned calls, with up to two retries per call for temporary provider failures before any text arrives. Choose fewer documents if prompted.
+- The Windows installer opens its own window. For a browser tab, follow **Run from source** below.
+- This is a single-user workspace. Tabs using the same workspace share notebook conversations. **Clear chat** removes the saved conversation for that notebook. It does not securely erase backups or storage remnants.
+
+## Desktop 0.3 features
 
 - **Open after installation.** Leave **Launch Local Notebook** selected on the final setup screen to open the app immediately.
 - **Reading preferences.** In **Settings → Appearance**, choose system, light or dark mode and a reading size from 85% to 150%. Use **Save appearance**. The **About** tab shows the installed version.
@@ -160,7 +168,7 @@ The GitHub workflow builds the Inno Setup version on Windows, checks the install
 
 ### Roadmap
 
-Planned features include streaming answers, shared libraries with password protection and OCR for scanned documents.
+Planned features include shared libraries with password protection and OCR for scanned documents.
 
 ---
 

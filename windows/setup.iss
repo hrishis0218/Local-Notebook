@@ -1,10 +1,10 @@
 [Setup]
 AppId=LocalNotebook.HrishikeshKamble.Preview
 AppName=Local Notebook Preview
-AppVersion=0.3.0
+AppVersion=0.4.0
 AppPublisher=Hrishikesh Kamble
 AppPublisherURL=https://github.com/hrishis0218/Local-Notebook
-VersionInfoVersion=0.3.0.0
+VersionInfoVersion=0.4.0.0
 VersionInfoDescription=Local Notebook Setup
 DefaultDirName={localappdata}\Programs\Local Notebook Preview
 PrivilegesRequired=lowest

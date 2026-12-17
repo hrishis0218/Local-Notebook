@@ -4,6 +4,11 @@ Papers arrive via the web UI or by dropping PDFs into the `inbox/` folder. Each 
 identified (DOI -> Crossref, with an LLM fallback), renamed to Author_Year_Type.pdf,
 indexed for search and stored in data/files.
 """
+import asyncio
+from starlette.datastructures import Headers
+from starlette.responses import PlainTextResponse, StreamingResponse
+from starlette.concurrency import run_in_threadpool
+from providers import answer as checked_answer
 import hashlib
 import io
 import json
@@ -415,9 +420,10 @@ def llm(messages, max_tokens=None, model=None, info=None):
         import litellm
         litellm.drop_params = True
         r = litellm.completion(model=name, messages=messages, max_tokens=max_tokens or MAX_TOKENS, **kw)
+        return checked_answer(r.model_dump() if hasattr(r, 'model_dump') else dict(r), "litellm")
     except Exception as e:  # surface provider errors (bad key, wrong model name...)
         raise HTTPException(502, f"The AI model returned an error: {e}")
-    return r.choices[0].message.content or ""
+
 
 
 def fetch_models(provider, api_key, base_url):
@@ -967,7 +973,27 @@ async def lifespan(app):
     yield
 
 
+class LocalOnly:
+    """Reject untrusted hosts and cross-origin browser requests before parsing uploads."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            h = Headers(scope=scope)
+            host = h.get("host", "").lower()
+            valid = re.fullmatch(r"(?:127[.]0[.]0[.]1|localhost|\[::1\])(?::[0-9]{1,5})?", host)
+            origin = scope["scheme"] + "://" + host
+            if (not valid or len(h.getlist("host")) != 1
+                    or any(v != origin for v in h.getlist("origin"))
+                    or h.get("sec-fetch-site") in ("same-site", "cross-site") and scope["path"].startswith("/api/")
+                    or (scope["method"] not in ("GET", "HEAD") and "sec-fetch-site" in h and "origin" not in h)):
+                return await PlainTextResponse("Local requests only", 403)(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
 app = FastAPI(title="Local Notebook", lifespan=lifespan)
+app.add_middleware(LocalOnly)
 if (BASE / "assets").exists():
     app.mount("/assets", StaticFiles(directory=BASE / "assets"), name="assets")
 
@@ -985,6 +1011,7 @@ class ChatReq(BaseModel):
 
 
 class GenReq(BaseModel):
+    confirmed: bool = False
     kind: str
     source_ids: list[int] | None = None
     model: str | None = None
@@ -1034,7 +1061,7 @@ def config():
     models = all_models()
     with closing(db()) as con:
         row = con.execute("SELECT value FROM preferences WHERE name='appearance'").fetchone()
-    return {"appearance": json.loads(row[0]) if row else None, "version": "0.3.0",
+    return {"appearance": json.loads(row[0]) if row else None, "version": "0.4.0",
             "models": models, "configured": bool(models), "embed_model": EMBED_MODEL, "app_name": APP_NAME,
             "providers": {k: {"label": v["label"], "key": v["key"], "base_url": v["base_url"], "key_url": v["key_url"]}
                           for k, v in PROVIDERS.items()},
@@ -1321,6 +1348,12 @@ def history(nid: int):
 @app.put("/api/notebooks/{nid}/history")
 def save_history(nid: int, body: list[dict]):
     with closing(db()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        if not con.execute("SELECT 1 FROM notebooks WHERE id=?", (nid,)).fetchone():
+            raise HTTPException(404, "Notebook not found")
+        if not body:
+            con.execute("DELETE FROM conversations WHERE notebook_id=?", (nid,))
+            return {"saved": True}
         con.execute("INSERT OR REPLACE INTO conversations VALUES(?,?)", (nid, json.dumps(body[-100:])))
     return {"saved": True}
 
@@ -1352,6 +1385,10 @@ def preview(sid: int, page: int = 1, phrase: str = ""):
                         headers=headers)
 
 
+def fold(text):
+    return "".join(c for c in unicodedata.normalize("NFD", text.casefold()) if not unicodedata.combining(c))
+
+
 class PassageSearch(BaseModel):
     phrase: str
     source_ids: list[int] | None = None
@@ -1379,7 +1416,7 @@ def find_figures(nid: int, body: PassageSearch):
     if body.source_ids:
         selection = " AND c.source_id IN (SELECT value FROM json_each(?))"
         params.append(json.dumps(body.source_ids))
-    query = " ".join(body.phrase.casefold().split())
+    query = " ".join(fold(body.phrase).split())
     hits, seen = [], set()
     with closing(db()) as con:
         rows = con.execute(
@@ -1389,7 +1426,7 @@ def find_figures(nid: int, body: PassageSearch):
         for row in rows:
             for label, snippet in captions(row["text"]):
                 key = (row["source_id"], row["page"], label.casefold())
-                if key in seen or query not in snippet.casefold():
+                if key in seen or query not in fold(snippet):
                     continue
                 seen.add(key)
                 hits.append({"source_id":row["source_id"], "source":row["name"], "page":row["page"],
@@ -1401,7 +1438,7 @@ def find_figures(nid: int, body: PassageSearch):
 
 @app.post("/api/notebooks/{nid}/passages")
 def find_passages(nid: int, body: PassageSearch):
-    phrase = body.phrase.strip().casefold()
+    phrase = fold(body.phrase.strip())
     if not phrase:
         raise HTTPException(400, "Enter a word or phrase.")
     params = [nid, phrase]
@@ -1411,7 +1448,7 @@ def find_passages(nid: int, body: PassageSearch):
         params.append(json.dumps(body.source_ids))
     con = db()
     try:
-        con.create_function("casefold", 1, str.casefold)
+        con.create_function("casefold", 1, fold)
         rows = con.execute(
             "SELECT c.source_id, s.name AS source, c.page, c.text AS snippet "
             "FROM chunks c JOIN sources s ON s.id=c.source_id "
@@ -1435,8 +1472,7 @@ SYSTEM_CHAT = (
 )
 
 
-@app.post("/api/notebooks/{nid}/chat")
-def chat(nid: int, body: ChatReq):
+def prepare_chat(nid: int, body: ChatReq):
     hits = search.retrieve(nid, body.question, body.source_ids, TOP_K)
     if not hits:
         raise HTTPException(400, "This notebook has no sources yet. Upload a document first.")
@@ -1445,15 +1481,25 @@ def chat(nid: int, body: ChatReq):
         for i, h in enumerate(hits)
     )
     messages = [{"role": "system", "content": SYSTEM_CHAT}]
-    messages += [m for m in body.history[-6:] if m.get("role") in ("user", "assistant")]
+    for m in body.history[-6:]:
+        expected = "user" if messages[-1]["role"] != "user" else "assistant"
+        if m.get("role") == expected and isinstance(m.get("content"), str) and m["content"].strip():
+            messages.append({"role": expected, "content": m["content"]})
+    if messages[-1]["role"] == "user":
+        messages.pop()
     messages.append({"role": "user", "content": f"Sources:\n{context}\n\nQuestion: {body.question}"})
-    answer = llm(messages, model=body.model)
     cites = [
         {"n": i + 1, "source_id": h["source_id"], "source": h["name"], "page": h["page"],
          "snippet": h["text"][:300], "figures": [label for label, _ in captions(h["text"])] if h["name"].lower().endswith(".pdf") else []}
         for i, h in enumerate(hits)
     ]
-    return {"answer": answer, "citations": cites}
+    return messages, cites
+
+
+@app.post("/api/notebooks/{nid}/chat")
+def chat(nid: int, body: ChatReq):
+    messages, cites = prepare_chat(nid, body)
+    return {"answer": llm(messages, model=body.model), "citations": cites}
 
 
 CITE_FILES = (" After each claim name the source it comes from in square brackets using its file name, "
@@ -1471,8 +1517,7 @@ GEN_PROMPTS = {
 }
 
 
-@app.post("/api/notebooks/{nid}/generate")
-def generate(nid: int, body: GenReq):
+def writing_plan(nid: int, body: GenReq, estimate=False):
     if body.kind == "custom":
         if not (body.instruction or "").strip():
             raise HTTPException(400, "Describe what you want written.")
@@ -1483,38 +1528,128 @@ def generate(nid: int, body: GenReq):
         raise HTTPException(400, f"kind must be one of {list(GEN_PROMPTS) + ['custom']}")
     info = model_info(body.model)
     limit = LOCAL_CONTEXT_CHARS if info[2] else CLOUD_CONTEXT_CHARS  # small local models have small context windows
-    con = db()
-    q = "SELECT name, text FROM sources WHERE notebook_id=?"
+    scope = "notebook_id=?"
     args = [nid]
     if body.source_ids:
-        q += f" AND id IN ({','.join('?' * len(body.source_ids))})"
-        args += body.source_ids
-    srcs = con.execute(q, args).fetchall()
-    con.close()
-    if not srcs:
-        raise HTTPException(400, "No sources selected.")
-
-    instr = task + CITE_FILES
-    total = sum(len(s["text"]) for s in srcs)
-    if total <= limit:
-        body_text = "\n\n".join(f"=== {s['name']} ===\n{s['text']}" for s in srcs)
-    else:  # map-reduce: condense each source part, then work from the condensed notes
+        scope += " AND id IN (SELECT value FROM json_each(?))"
+        args.append(json.dumps(body.source_ids))
+    with closing(db()) as con:
+        con.execute("BEGIN")
+        count, chars = con.execute(
+            "SELECT count(*),sum(length(name)+length(text)+11) FROM sources WHERE " + scope, args
+        ).fetchone()
+        if not count:
+            raise HTTPException(400, "No sources selected.")
         step = limit // 2
-        notes = []
-        for s in srcs:
-            t = s["text"]
-            for i in range(0, len(t), step):
-                notes.append(
-                    f"=== {s['name']} (part {i // step + 1}) ===\n"
-                    + llm([{"role": "user", "content": "Condense this text into detailed notes keeping all key facts, "
-                           "names, figures and terminology. Keep the notes under 700 words.\n\n" + t[i:i + step]}],
-                          max_tokens=1500, info=info))
-        body_text = "\n\n".join(notes)
-        for _ in range(4):  # still too long (many sources): condense the notes again
-            if len(body_text) <= limit:
-                break
-            blocks = [body_text[i:i + step] for i in range(0, len(body_text), step)]
-            body_text = "\n\n".join(
-                llm([{"role": "user", "content": "Condense these notes, keeping every source file name in [brackets] "
-                      "and all key facts. Keep it under 400 words.\n\n" + b}], max_tokens=800, info=info) for b in blocks)
-    return {"text": llm([{"role": "user", "content": f"{instr}\n\nSOURCES:\n{body_text}"}], max_tokens=4000, info=info)}
+        calls = 1 if chars <= limit else 1 + (chars + step - 1) // step
+        if calls > 12:
+            raise HTTPException(413, f"This selection needs about {calls} model calls. Select fewer documents (maximum 12 calls before retries).")
+        if estimate:
+            return {"calls": calls, "documents": count}
+        if calls > 1 and not body.confirmed:
+            raise HTTPException(409, f"Confirm {calls} model calls before starting.")
+        rows = con.execute("SELECT name,text FROM sources WHERE " + scope + " ORDER BY id", args)
+        text = "".join(f"=== {row['name']} ===\n{row['text']}\n\n" for row in rows)
+    # Keep the source name on each continuation, including mid-document splits.
+    blocks = []
+    if calls > 1:
+        for i in range(0, len(text), step):
+            start = text.rfind("=== ", 0, i)
+            title = text[start:text.find("\n", start)] if start >= 0 else ""
+            blocks.append((title + " (continued)\n" if title else "") + text[i:i+step])
+    return info, task + CITE_FILES, limit, text, blocks
+
+
+@app.post("/api/notebooks/{nid}/estimate")
+def estimate(nid: int, body: GenReq):
+    return writing_plan(nid, body, True)
+
+
+async def model_events(info, messages, limit, retry=False):
+    from providers import events
+    from contextlib import aclosing
+    for attempt in range(3 if retry else 1):
+        output, reason = "", None
+        try:
+            async with aclosing(events(info, messages, limit)) as stream:
+                async for part, end in stream:
+                    reason = end or reason
+                    if part:
+                        output += part
+                        yield {"delta": part}
+            if not reason and output:
+                raise ValueError("The connection ended before the model finished.")
+            final = checked_answer({"choices":[{"message":{"content":output},"finish_reason":reason}]}, "stream")
+            if final != output:
+                yield {"delta":final[len(output):]}
+            return
+        except Exception as exc:
+            code = getattr(getattr(exc, "response", None), "status_code", None) or getattr(exc, "status_code", None)
+            if code in (429, 502, 503, 504) and retry and attempt < 2 and not output:
+                delay = 3 * (attempt + 1)
+                yield {"progress": f"Provider busy. Retrying in {delay} seconds…"}
+                await asyncio.sleep(delay)
+                continue
+            if code in (401, 403):
+                detail = "Check your provider key and access to the selected model."
+            elif code == 429:
+                detail = "Provider rate limit reached. Wait before retrying."
+            elif type(exc) is ValueError:
+                detail = str(exc)
+            else:
+                detail = "Provider request failed. Check your connection, model and provider settings."
+            raise HTTPException(502, detail) from exc
+
+
+async def writing_events(plan):
+    info, task, limit, text, blocks = plan
+    notes = []
+    for i, block in enumerate(blocks, 1):
+        yield {"progress": f"Preparing notes · {i} of {len(blocks)}"}
+        prompt = "Condense this excerpt. Keep facts and source file names in brackets.\n\n" + block
+        note = ""
+        async for event in model_events(info, [{"role":"user","content":prompt}], min(1200, limit // (5*len(blocks))), True):
+            if "progress" in event:
+                yield event
+            else:
+                note += event["delta"]
+        notes.append(note)
+        yield {"note":note}
+    if notes:
+        text = "\n\n".join(notes)
+        if len(text) > limit:
+            raise HTTPException(413, "The notes exceed the context budget. Try fewer documents.")
+    yield {"progress": "Writing final response…"}
+    prompt = f"{task}\n\nSOURCES:\n{text}"
+    async for event in model_events(info, [{"role":"user","content":prompt}], 4000, True):
+        yield event
+
+
+async def as_lines(events):
+    try:
+        async for event in events:
+            yield json.dumps(event) + "\n"
+        yield '{"done":true}\n'
+    except HTTPException as error:
+        yield json.dumps({"error":error.detail}) + "\n"
+
+
+@app.post("/api/notebooks/{nid}/chat/stream")
+async def chat_stream(nid: int, body: ChatReq):
+    messages, citations = await run_in_threadpool(prepare_chat, nid, body)
+    info = model_info(body.model)
+
+    async def sequence():
+        yield {"citations":citations}
+        async for event in model_events(info, messages, MAX_TOKENS):
+            yield event
+    return StreamingResponse(as_lines(sequence()), media_type="application/x-ndjson")
+
+
+@app.post("/api/notebooks/{nid}/generate")
+async def generate(nid: int, body: GenReq, stream: bool = False):
+    plan = await run_in_threadpool(writing_plan, nid, body)
+    events = writing_events(plan)
+    if stream:
+        return StreamingResponse(as_lines(events), media_type="application/x-ndjson")
+    return {"text":"".join([e.get("delta","") async for e in events])}
