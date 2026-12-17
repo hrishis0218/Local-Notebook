@@ -1,0 +1,25 @@
+name: Publish tested Windows preview 0.3.0
+on:
+  push:
+    branches: ['release/windows-0.3.0']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: hrishis0218/Local-Notebook
+    steps:
+      - name: Verify the tested build and publish its original installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/actions/runs/49814274840 --jq '.head_sha + ":" + .conclusion')" = "1505c244b994ffd43c9925b065a5a1fc87e6f5db:success"
+          gh api repos/$GH_REPO/actions/artifacts/17009270198/zip > build.zip
+          echo "ed7547615e67601a052c2a070114587630fc7466d4dc9875c47d2c9f85b8b268  build.zip" | sha256sum --check
+          exe=Local-Notebook-Setup-x64.exe
+          unzip -j build.zip "$exe" "$exe.sha256"
+          sha256sum --check "$exe.sha256"
+          gh release create v0.3.0 "$exe" "$exe.sha256" --target a16f5bce29b6e5b56eb0bea5fe7c4df0b3542d17 --latest --title 'Local Notebook 0.3.0 — Windows desktop preview' --notes 'Download Local-Notebook-Setup-x64.exe for Windows 10 or 11 (64-bit). This preview is unsigned. Includes optional launch after setup, appearance settings, About and original PDF figure links. Search works without an API key. Chat and writing require a local model or a cloud provider with your own API key. Use published documents for testing. The SHA-256 file is optional for verifying the installer.'
